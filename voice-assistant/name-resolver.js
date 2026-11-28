@@ -694,6 +694,26 @@ const CANDIDATE_SCHEMA = {
 }
 
 /**
+ * DSH 只收「无损 JSON」的工具返回值：对象里只要有一个 undefined，整次调用就报
+ * `returned invalid output: value is not lossless JSON`。resolve() 会给出
+ * best: undefined、minutes: undefined 这类「没有就不该出现」的字段，出工具前统一抹掉。
+ */
+function lossless(value) {
+  if (Array.isArray(value)) return value.map((item) => lossless(item))
+  if (value && typeof value === 'object') {
+    const prototype = Object.getPrototypeOf(value)
+    if (prototype !== Object.prototype && prototype !== null) return value
+    const out = {}
+    for (const [key, item] of Object.entries(value)) {
+      if (item === undefined) continue
+      out[key] = lossless(item)
+    }
+    return out
+  }
+  return value
+}
+
+/**
  * voice_who 的工具定义。
  * 渲染出来的文字是模型实际读到的东西，所以把「结论 / 依据 / 备选」按人能一眼看懂的顺序摆。
  */
@@ -784,10 +804,10 @@ export function createWhoTool(resolver) {
       try {
         if (input.action === 'confirm') {
           const result = await resolver.confirm(input)
-          if (!result.ok) return { ok: false, error: result.error }
-          return { ...result, say: `记下了：「${input.heard}」= ${result.displayName}` }
+          if (!result.ok) return lossless({ ok: false, error: result.error })
+          return lossless({ ...result, say: `记下了：「${input.heard}」= ${result.displayName}` })
         }
-        return await resolver.resolve(input)
+        return lossless(await resolver.resolve(input))
       } catch (error) {
         return { ok: false, error: String((error && error.message) || error) }
       }

@@ -267,3 +267,39 @@ test('voice_who 工具：参数校验与渲染', async () => {
   assert.match(rendered.text, /ta yi le/)
   assert.doesNotMatch(rendered.text, /备选/, '结论够硬时不摆备选，避免模型念两个名字')
 })
+
+test('voice_who 工具：输出必须是无损 JSON（有 undefined 时 DSH 会整次拒收）', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'who-'))
+  const resolver = createNameResolver({
+    ledgerDb: path.join(dir, 'ledger.db'),
+    fetchJson: fakeLive({ contacts: CONTACTS, sessions: SESSIONS }),
+  })
+  const tool = resolver.tool()
+  /** 递归断言：没有 undefined 字段，且 JSON 往返后一模一样。 */
+  const walk = (value, at) => {
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => walk(item, `${at}[${index}]`))
+      return
+    }
+    if (!value || typeof value !== 'object') {
+      assert.notEqual(value, undefined, `${at} 是 undefined`)
+      return
+    }
+    for (const [key, item] of Object.entries(value)) {
+      assert.notEqual(item, undefined, `${at}.${key} 是 undefined`)
+      walk(item, `${at}.${key}`)
+    }
+  }
+
+  // 没人像它：resolve() 内部是 best: undefined，出工具时整个字段必须消失
+  const miss = await tool.execute({ action: 'resolve', heard: '赵铁柱' })
+  assert.equal(miss.decision, 'none')
+  assert.equal('best' in miss, false)
+  walk(miss, 'miss')
+  assert.deepEqual(JSON.parse(JSON.stringify(miss)), miss)
+
+  // 有结论时也一样（没聊过的候选人带着 minutes: undefined）
+  const hit = await tool.execute({ action: 'resolve', heard: '他一乐' })
+  walk(hit, 'hit')
+  assert.deepEqual(JSON.parse(JSON.stringify(hit)), hit)
+})
