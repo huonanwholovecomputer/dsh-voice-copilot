@@ -77,6 +77,11 @@ export const Config = z.object({
   agentPreset: z.string().default('').description('语音会话使用的 agent preset；留空则用智能体包里声明的那个（再没有就 standard）').volatile(),
   cwd: z.string().default('').description('语音会话所在工作区目录；留空则用智能体包里声明的那个，再没有就是用户主目录').volatile(),
   hotkey: z.string().default('ctrl+alt+j').description('叫出浮窗的全局热键').volatile(),
+  sendMode: z
+    .union([z.const('steer'), z.const('queue')])
+    .default('steer')
+    .description('浮窗发消息怎么送：steer=插话，当前这一轮下一步就能看到（默认，语音和打字都一样）；queue=排队，等这一轮干完再处理')
+    .volatile(),
   wake: z.boolean().default(true).description('是否监听唤醒词').volatile(),
   releaseMicWhenWakeOff: z
     .boolean()
@@ -764,7 +769,13 @@ export function apply(ctx, config = {}) {
         const text = textOf(event.data && event.data.content)
         if (text && !isNoise(text)) {
           historyTurns.push({ role: 'user', text })
-          emit({ type: 'user-message', text, seq: event.seq })
+          // 浮窗自己发出去的那句，浮窗在点发送时就已经贴进对话了；DSH 的回声
+          // （source.rpcId 是我们造的 voice-*）只记进 history，不再回推，
+          // 否则「插话」时这句子会在窗里出现两遍、还排到助手回复后面去。
+          const rpcId = event.data && event.data.source && event.data.source.rpcId
+          if (typeof rpcId !== 'string' || !rpcId.startsWith('voice-')) {
+            emit({ type: 'user-message', text, seq: event.seq })
+          }
         }
         return
       }
@@ -840,15 +851,18 @@ export function apply(ctx, config = {}) {
     }
     const sessionId = await resolveSessionId()
     emit({ type: 'transcript', text })
+    // 默认插话：steer 进 next-step，当前这一轮还没结束就会在下一步被模型看到，
+    // 不用等这轮干完（浮窗的语音和打字共用这一处，所以两种输入都改）。
+    const sendMode = liveText('sendMode', 'steer') === 'queue' ? 'queue' : 'steer'
     const requestId = `voice-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
     const result = await ctx.sessionController.prompt({
       requestId,
       sessionId,
-      mode: 'queue',
+      mode: sendMode,
       content: [{ type: 'text', text }],
       clientTimeZone: timeZone,
     }, new AbortController().signal)
-    emit({ type: 'prompt', requestId, accepted: Boolean(result && result.accepted), text })
+    emit({ type: 'prompt', requestId, accepted: Boolean(result && result.accepted), text, mode: sendMode })
     void followSession(sessionId)
   }
 

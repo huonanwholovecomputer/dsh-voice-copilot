@@ -46,6 +46,7 @@ window.__ModuleLoader__.load({
         wakeWords: asText(v.wakeWords),
         prompt: asText(v.prompt),
         hotkey: asText(v.hotkey) || 'Ctrl+Alt+J',
+        sendMode: asText(v.sendMode) === 'queue' ? 'queue' : 'steer',
         agentPreset: asText(v.agentPreset) || 'standard',
         cwd: asText(v.cwd),
         language: asText(v.language) || 'zh',
@@ -104,6 +105,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = react.useState(false)
       const [message, setMessage] = react.useState('')
       const [persona, setPersona] = react.useState({ status: 'idle', preset: '', text: '', error: '' })
+      // 原生下拉的选项层要自己钉颜色，否则深色主题下展开是一片白底白字。
+      const popup = popupTheme()
 
       const loadPersona = async (preset) => {
         const value = asText(preset).trim()
@@ -160,6 +163,7 @@ window.__ModuleLoader__.load({
           if (draft[key] !== initial[key]) ops.push({ op: 'set', path: [key], value: draft[key] })
         }
         if (draft.wake !== initial.wake) ops.push({ op: 'set', path: ['wake'], value: draft.wake })
+        if (draft.sendMode !== initial.sendMode) ops.push({ op: 'set', path: ['sendMode'], value: draft.sendMode })
         if (draft.releaseMicWhenWakeOff !== initial.releaseMicWhenWakeOff) {
           ops.push({ op: 'set', path: ['releaseMicWhenWakeOff'], value: draft.releaseMicWhenWakeOff })
         }
@@ -231,6 +235,14 @@ window.__ModuleLoader__.load({
           style: inputStyle, value: draft.hotkey, placeholder: 'Ctrl+Alt+J',
           onChange: (event) => setField('hotkey', event.target.value),
         })),
+        label('发送方式', h('select', {
+          value: draft.sendMode,
+          onChange: (event) => setField('sendMode', event.target.value),
+          style: { ...inputStyle, colorScheme: popup.scheme },
+        },
+          h('option', { value: 'steer', style: popup.option }, '插话（当前这轮下一步就看到）'),
+          h('option', { value: 'queue', style: popup.option }, '排队（这一轮干完再处理）'),
+        ), '语音和打字都走这个设置。插话用于工作途中改方向、补信息：正在跑的那次工具调用不会被打断，工具回来的下一步就按你说的话继续。'),
         label('语音会话预设', h('input', {
           style: inputStyle, value: draft.agentPreset, placeholder: 'standard',
           onChange: (event) => setField('agentPreset', event.target.value),
