@@ -550,6 +550,34 @@ async function onReady() {
   bridge.ensure()
   bridge.skipHistory()
 
+  // 麦克风权限：Electron 默认会弹系统询问，浮窗不希望每次重启都问一遍。
+  // 要在创建窗口之前装好，否则渲染进程的第一下 getUserMedia 会漏过去。
+  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => {
+    callback(permission === 'media' || permission === 'audioCapture' || permission === 'mediaKeySystem')
+  })
+
+  // 语音引擎必须在「建窗 + 打开麦克风」之前加载完。
+  // 这三套引擎是同步阻塞加载（唤醒词 1.7 s + 识别 1.7–2.4 s + 声纹 0.7–1.0 s，共 4–5 s）。
+  // 实测：在没有窗口/麦克风时加载，同样的 1.7 s 对整机毫无影响（鼠标抖动 p50 8.0 ms 不掉帧）；
+  // 一旦「窗口 + 活跃的麦克风采集」已经在跑，再加载 ONNX 引擎就会把整机压出 300 ms～1 s 的
+  // 调度停顿——2.4G 无线鼠标直接表现为卡死，机身 PS/2 键盘是离散事件所以完全无感。
+  // 所以这里特意把加载提到建窗之前：代价是托盘/浮窗晚 ~5 s 出现，换来启动全程鼠标不卡。
+  const sherpaPath = resolveSherpa()
+  if (!sherpaPath) {
+    log('找不到 sherpa-onnx-node，唤醒/识别不可用（只保留打字与队列）')
+    state.wake = false
+  } else {
+    log(`语音引擎：${sherpaPath}`)
+    // eslint-disable-next-line import/no-dynamic-require
+    const sherpa = require(sherpaPath)
+    loop = new VoiceLoop({ config, log, sherpa })
+    wireVoiceLoop(loop)
+    const engineStartedAt = Date.now()
+    loop.initEngines()
+    log(`语音引擎就绪 ${Date.now() - engineStartedAt} ms（建窗之前）`)
+    state.wake = loop.wakeEnabled
+  }
+
   const windowState = loadWindowState(config)
   windowRef = new FloatingWindow({
     config,
@@ -573,28 +601,11 @@ async function onReady() {
 
   state.hint = hintText()
 
-  // 麦克风权限：Electron 默认会弹系统询问，浮窗不希望每次重启都问一遍
-  session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => {
-    callback(permission === 'media' || permission === 'audioCapture' || permission === 'mediaKeySystem')
-  })
-
-  const sherpaPath = resolveSherpa()
+  // 引擎已经在建窗之前加载完了（见上），这里只把「采不采音」的策略落下去。
   if (!sherpaPath) {
-    log('找不到 sherpa-onnx-node，唤醒/识别不可用（只保留打字与队列）')
-    state.wake = false
     windowRef.send('xiaoyin:toast', { text: '找不到本地语音引擎，唤醒词不可用', kind: 'warn' })
-    applyMicPolicy('没有语音引擎')
-  } else {
-    log(`语音引擎：${sherpaPath}`)
-    // eslint-disable-next-line import/no-dynamic-require
-    const sherpa = require(sherpaPath)
-    loop = new VoiceLoop({ config, log, sherpa })
-    wireVoiceLoop(loop)
-    loop.initEngines()
-    state.wake = loop.wakeEnabled
-    applyMicPolicy('启动')
   }
-
+  applyMicPolicy(sherpaPath ? '启动' : '没有语音引擎')
   // 开机这一行要能看出「麦克风为什么开着/关着」，排查任务栏图标时只看日志就够
   log(`麦克风策略：唤醒词=${state.wake} 麦克风=${state.mic}（关唤醒词释放麦克风=${config.releaseMicWhenWakeOff}）`)
 

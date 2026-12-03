@@ -141,12 +141,14 @@ class VoiceLoop extends EventEmitter {
 
   // ---------------------------------------------------------------- 引擎
 
+  // 三套引擎一次性同步加载（唤醒词 1.7 s + 识别 1.7–2.4 s + 声纹 0.7–1.0 s）。
+  // 调用方 main.js 必须在「创建浮窗 + 打开麦克风」之前调用它：实测在麦克风已经在采集时
+  // 加载 ONNX 引擎，会把整机压出 300 ms～1 s 的调度停顿（2.4G 无线鼠标直接卡死，
+  // 机身 PS/2 键盘是离散事件所以无感）；而在建窗之前加载，同样的加载量对系统毫无影响。
   initEngines() {
     this._initSpotter()
-    // 识别器创建要 1.3 s 左右，延后一点，别和窗口首帧抢时间
-    setTimeout(() => this._initRecognizer(), 800)
-    // 声纹 0.9 s 左右，排在识别器后面，避免三套模型同时抢 CPU
-    setTimeout(() => this._initVoiceprint(), 1800)
+    this._initRecognizer()
+    this._initVoiceprint()
   }
 
   _initVoiceprint() {
