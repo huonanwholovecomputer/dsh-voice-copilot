@@ -21,6 +21,7 @@
   hotkey: string         // 当前热键的显示形式，例如 Ctrl+Alt+J
   recordingMs: number    // recording 阶段已录时长；其它阶段为 0
   error: string          // phase==='error' 时的说明，否则为空串
+  tool: string           // 正在跑的工具名（`mcp__x__y` 前缀已剁掉）；空串 = 没在跑工具
 }
 ```
 
@@ -30,6 +31,9 @@ phase 语义：
 - `thinking`：已送进 DSH，等第一个字。
 - `replying`：助手正在流式回话。
 - `error`：出错了，`error` 里是给人看的一句话；几秒后主进程会自己退回 `sleeping`。
+
+`tool` 与 phase 正交：工具在跑时 phase 通常还是 `thinking`（一步结束、工具还在跑），
+界面要据此把会话底部那行「正在思考」换成「正在调用工具：<tool>」，并把 `tool` 截断到一行。
 
 ### 1.2 `xiaoyin.onMessages(cb)` → 退订函数
 每次历史变化推**全量**数组（最多 60 条，直接整体重渲染即可）：
@@ -80,6 +84,6 @@ Array<{
 - 窗口 **默认 720×520**，透明、无边框、圆角 18px；内容不许溢出，正文区自己滚动。
 - 尺寸可调：`<body>` 里 8 个隐形把手（四条边 + 四个角，各 10~14px）拖拽，走 `xiaoyin.resize()`，最小 420×320；调完的尺寸存进 `window.json` 的 `size`，下次启动照旧。**不要**用 BrowserWindow 的 `resizable`——透明窗口开原生缩放会把透明/圆角打坏。
 - 拉宽之后正文列限宽 820px 居中（`.thread > .list` / `.empty`），别让一行字横到天边。
-- `phase === 'thinking'` 时标题栏显示「思考中」胶囊（`.status.on`，三点跳动）；其它阶段藏起来。
+- `phase === 'thinking'` 时标题栏显示「思考中」胶囊（`.status.on`，三点跳动）；`tool` 非空时胶囊文案换成「调用工具中」；其它阶段藏起来。
 - 关闭按钮 `×` 调 `xiaoyin.hide()`（**不是**退出程序）。
 - 不要自己写 `window.close()`，不要开 `target=_blank`。

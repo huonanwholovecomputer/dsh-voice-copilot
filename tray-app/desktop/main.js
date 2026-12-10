@@ -107,6 +107,8 @@ let state = {
   hint: '',
   recordingMs: 0,
   error: '',
+  // 正在跑的工具名（空串 = 没在跑工具）。浮窗据此把「正在思考」换成「正在调用工具」。
+  tool: '',
 }
 
 let windowRef = null
@@ -151,18 +153,60 @@ function toast(text, kind = 'info') {
 function setPhase(phase, extra) {
   clearTimeout(idleTimer)
   replyStreaming = phase === 'replying'
+  // 只有当轮还在跑（thinking/replying）时才可能有工具在跑；其它阶段一律收掉，
+  // 免得漏一条 tool-end 就永远挂着「正在调用工具」。
+  if (phase !== 'thinking' && phase !== 'replying') clearActiveTools()
   pushState({ phase, recordingMs: 0, error: '', ...(extra || {}) })
 }
+
+// ---------------------------------------------------------------- 工具调用
+
+// 正在跑的工具（callId -> 名字）。并行/连续调用时只显示最后开始的那个，
+// 有人收工但别人还在跑就继续显示——工具是十几秒级的，宁多挂一会儿也别提前熄。
+const activeTools = new Map()
+// 插件没送 callId 时的兜底键
+let toolSeq = 0
+
+/** 把 MCP 前缀剁掉：mcp__bridge__print_price_detail -> print_price_detail。 */
+function toolLabel(name) {
+  const raw = String(name || '').trim()
+  if (!raw) return ''
+  if (!raw.startsWith('mcp__')) return raw
+  const parts = raw.split('__')
+  return parts.length >= 3 ? parts.slice(2).join('__') : parts[parts.length - 1]
+}
+
+function syncActiveTool() {
+  let label = ''
+  for (const name of activeTools.values()) label = toolLabel(name)
+  if (label === state.tool) return
+  state.tool = label
+  pushState()
+}
+
+function clearActiveTools() {
+  if (!activeTools.size && !state.tool) return false
+  activeTools.clear()
+  state.tool = ''
+  return true
+}
+
 
 /**
  * 调试用：把窗口钉在某个状态上，配合 XIAOYIN_SHOT 截图核对界面。
  * XIAOYIN_PHASE=thinking / recording / replying / error / sleeping
+ * XIAOYIN_TOOL=voice_who 让「正在调用工具」那行也出现在截图里
  */
 function applyDemoPhase() {
   const want = String(process.env.XIAOYIN_PHASE || '').trim()
   if (!want) return
   if (!['sleeping', 'recording', 'thinking', 'replying', 'error'].includes(want)) return
   setPhase(want, want === 'error' ? { error: '示例错误：状态条长这样' } : {})
+  const tool = String(process.env.XIAOYIN_TOOL || '').trim()
+  if (tool) {
+    activeTools.set('demo', tool)
+    syncActiveTool()
+  }
 }
 
 function hintText() {
@@ -340,6 +384,23 @@ function handleEvent(event) {
     case 'reply-start':
       setPhase('replying')
       return
+    // 工具调用：会话里真正在跑工具（打印、微信查询这些十几秒的活）时，
+    // 把会话底部那行「正在思考」换成「正在调用工具」，别让窗口看着像卡死。
+    case 'tool-start': {
+      const callId = String(event.callId || '') || `t${(toolSeq += 1)}`
+      activeTools.set(callId, String(event.name || ''))
+      syncActiveTool()
+      if (state.phase === 'sleeping' || state.phase === 'error') setPhase('thinking')
+      return
+    }
+    case 'tool-end': {
+      const callId = String(event.callId || '')
+      // 没带 callId（少见）就当成这一批都收了，总比挂着不动强。
+      if (callId && activeTools.has(callId)) activeTools.delete(callId)
+      else activeTools.clear()
+      syncActiveTool()
+      return
+    }
     // 一步结束 ≠ 一轮结束：中间还夹着工具调用（打印、微信这些动辄十几秒），
     // 这里回到「思考中」而不是睡觉，标题栏胶囊和会话里的「正在思考」才一直亮着。
     case 'done': {
@@ -396,6 +457,8 @@ function submitTyped(text) {
   const value = String(text || '').trim()
   if (!value) return false
   bridge.submitText(value)
+  // 上一轮要是漏了 tool-end，新的一句开始时别再挂着「正在调用工具」。
+  clearActiveTools()
   bumpMessage({ role: 'user', text: value })
   setPhase('thinking')
   return true
@@ -405,6 +468,7 @@ function submitVoice(text, wavPath) {
   const value = String(text || '').trim()
   if (!value) return false
   bridge.submitVoice(wavPath, value, config.language)
+  clearActiveTools()
   bumpMessage({ role: 'user', text: value })
   setPhase('thinking')
   return true

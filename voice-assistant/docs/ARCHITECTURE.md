@@ -8,7 +8,7 @@ P0（本次）已经把这条缝切出来了；P1/P2/P3 的计划也写在这里
 ```
 ┌─ L1 语音壳（voice-assistant/）─────────────────────────┐
 │ 唤醒词 / 录音 / STT / 队列 / 热键 / 租约 / 浮窗          │
-│ 会话：新建、挂工作区、跟随回复、轮转（P2）              │
+│ 会话：新建、挂工作区、跟随回复、轮转（空闲轮转已做）      │
 │ 只认 agent.js 吐出来的形状，不认识任何业务名词           │
 └───────────────┬─────────────────────────────────────────┘
                 │  agent.json（绑一个包）
@@ -86,18 +86,29 @@ P0（本次）已经把这条缝切出来了；P1/P2/P3 的计划也写在这里
 
 ## P2：会话轮转（防单会话过长）
 
-现在是「用户说一句『开个新话题』」才换段（`voice_new_session` → `pendingFresh`）。
-目标换成策略 `session-policy.js`，三条触发任一命中：
+原来只有「用户说一句『开个新话题』」才换段（`voice_new_session` → `pendingFresh`）。
+2026-12-05 补上了三条里的「空闲」：
+
+- 判据在 `voice-assistant/session-policy.js`（纯函数，`test/session-policy.test.mjs` 直接验）：
+  距上一句人类发言超过 `sessionIdleMinutes`（默认 30 分钟，`0` = 关闭）。
+- 触发点只在 `submit()`：启动时只跟随会话，不会因为闲置凭空建空会话；一轮还在跑
+  （`voiceTurn > 0`）时也不拆段。
+- 换段前让模型按上一段最近 12 轮写 5–8 条交接要点（用会话自己最近一次请求的
+  provider/model，10 s 超时），旧会话按时间改名留在侧栏，新会话开盘把它挂成系统提示段
+  `voice-copilot:handoff`（`sessionHandoff`，默认开）。模型失败/超时只换段、不交接。
+- 老会话靠 `state.createdAt` 兜底，所以升级后第一次说话也会换掉那个跑了很多天的旧会话。
+- 换段要清掉浮窗里的旧回放，但**触发换段的那一句属于新的一段**：`startNewSession({keepText})`
+  把它一起放进那条 `history` 事件，`pendingOwnText` 负责在新会话的空快照回来时把它补回去
+  （DSH 把这句写进日志后会回推 `user/message`，那时再撤标记）。
+
+仍然没做的两条触发：
 
 | 触发 | 判据 |
 | --- | --- |
-| 上下文压力 | `tokenMeter.contextPressure(session)` 超过阈值（初值 65%） |
+| 上下文压力 | `tokenMeter.contextPressure(session)` 的 pressureTokens / contextWindow 超过阈值（初值 65%） |
 | 时长 | 单会话超过 6 小时 |
-| 空闲 | 距上一条超过 30 分钟 |
 
-轮转前生成「交接摘要」（5–8 条要点：谁、在办什么、未完成的），存
-`xiaoyin-persona/agents/<id>/state/handoff.md`，新会话第一句前作为 developer message 注入；
-旧会话按「首句主题 + 日期」改名，而不是现在的「语音浮窗 · 截至 11-05 22:30」。
+「旧会话按首句主题 + 日期改名」也还没做，现在仍是「语音浮窗 · 截至 MM-DD HH:mm」。
 
 ## P3：语音服务常驻化
 

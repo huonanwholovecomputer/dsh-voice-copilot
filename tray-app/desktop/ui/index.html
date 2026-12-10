@@ -16,10 +16,10 @@
       <span class="dot" id="dot" aria-hidden="true"></span>
       <h1 class="brand" id="brand">语音助手</h1>
 
-      <!-- 思考中：只有 phase=thinking 才出现，和下面那行提示是两回事 -->
+      <!-- 思考中 / 调用工具中：只有 phase=thinking（或正在跑工具）才出现，和下面那行提示是两回事 -->
       <span class="status" id="status" role="status">
         <span class="status-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span class="status-text">思考中</span>
+        <span class="status-text" id="statusText">思考中</span>
       </span>
 
       <span class="timer" id="timer">0:00</span>

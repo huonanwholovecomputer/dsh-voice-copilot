@@ -43,6 +43,14 @@ import { createLearning } from './learning.js'
 import { createCourses } from './courses.js'
 import { createNameResolver } from './name-resolver.js'
 import { createPinyinTool } from './pinyin-match.js'
+import {
+  buildHandoffRequest,
+  cleanHandoff,
+  handoffSectionText,
+  rotationHistory,
+  shouldRotateSession,
+  withPendingTurn,
+} from './session-policy.js'
 
 // 只把会话控制器当硬依赖；语音服务按需取，拿不到就退回「文字先通」，
 // 免得语音行没挂上时整个插件卡在 pending。
@@ -76,6 +84,18 @@ export const Config = z.object({
   prompt: z.string().default('').description('语音助手的补充提示词 / 人设，可用 {{name}} 代入称呼').volatile(),
   agentPreset: z.string().default('').description('语音会话使用的 agent preset；留空则用智能体包里声明的那个（再没有就 standard）').volatile(),
   cwd: z.string().default('').description('语音会话所在工作区目录；留空则用智能体包里声明的那个，再没有就是用户主目录').volatile(),
+  sessionIdleMinutes: z
+    .number()
+    .min(0)
+    .max(1440)
+    .default(30)
+    .description('空闲超过这么多分钟后，下一句自动开新的一段（旧会话改名留在侧栏）；0 = 不自动换段')
+    .volatile(),
+  sessionHandoff: z
+    .boolean()
+    .default(true)
+    .description('自动换段时让模型把上一段的「谁、在办什么、没做完什么」写成交接要点，注入新会话')
+    .volatile(),
   hotkey: z.string().default('ctrl+alt+j').description('叫出浮窗的全局热键').volatile(),
   sendMode: z
     .union([z.const('steer'), z.const('queue')])
@@ -200,6 +220,23 @@ export function apply(ctx, config = {}) {
   const writeState = (next) => {
     try { fs.writeFileSync(statePath, JSON.stringify(next, null, 2), 'utf8') } catch (error) { log(`state write failed: ${error}`) }
   }
+  // 语音会话最后一次人类发言的时间。空闲换段只看它；写在 state.json 里，
+  // 这样 DSH 重启后也还知道上一句是什么时候说的。
+  const touchActivity = (sessionId) => {
+    const state = readState()
+    if (!sessionId || state.sessionId !== sessionId) return
+    writeState({ ...state, lastUserAt: Date.now() })
+  }
+  // 这个会话最近一次请求用的 provider/model：交接摘要要用它自己的模型。
+  // 快照回放和实时事件都会喂进来，重启后也能立刻拿到。
+  let lastRoute = null
+  const captureRoute = (event) => {
+    const header = event && event.data && event.data.header
+    const route = header && header.config
+    if (!route || typeof route.provider !== 'string' || typeof route.model !== 'string') return
+    if (!route.provider || !route.model) return
+    lastRoute = { provider: route.provider, model: route.model }
+  }
 
   // Schemastery 的 volatile 字段是「可读写引用」：config.name.get() 才能拿到最新值；
   // 非 volatile 字段是普通值。两种都收在这里，免得每个调用点各写一遍。
@@ -320,6 +357,9 @@ export function apply(ctx, config = {}) {
   let pendingOpen = null
   // 最近一次铺出来的对话，浮窗晚启动时用它补齐
   let historyTurns = []
+  // 换段时刚说的那句：它属于新的一段，但不是「上一段回放」的一部分。
+  // 记着它，等 DSH 真的把这句写进日志（会回推 user/message）再把标记撤掉。
+  let pendingOwnText = ''
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -552,6 +592,8 @@ export function apply(ctx, config = {}) {
   // 人设不进会话日志（developer/message 要求挂在已打开的 turn/step 上，会话级写入会被格式校验拒绝），
   // 而是注册成该 Agent 自己的系统提示段：作用域限定在这个会话，不污染日志、也不影响别的会话。
   const PERSONA_SECTION = 'voice-copilot:persona'
+  // 空闲换段时，上一段的交接要点单独成段；只挂到「新那段」的 Agent 上。
+  const HANDOFF_SECTION = 'voice-copilot:handoff'
   const personaApplied = new WeakSet()
   // 当前语音会话的 id：session/event 里用它筛事件（学习关掉时也能判断小印在不在跑）。
   let voiceSessionId = ''
@@ -576,6 +618,18 @@ export function apply(ctx, config = {}) {
       }
       prompt.section({ name: PERSONA_SECTION, order: 1, text })
       log(`persona 已注册为系统提示段 session=${sessionId}`)
+      // 这一段是从上一段「空闲换段」接过来了：把交接要点挂上，然后从 state 里删掉，
+      // 免得以后别的会话（或同一会话重建 Agent）又读到一份过期的前情。
+      const handoff = state.handoff && state.handoff.forSession === sessionId
+        ? handoffSectionText(state.handoff.text)
+        : ''
+      if (handoff) {
+        prompt.section({ name: HANDOFF_SECTION, order: 2, text: handoff })
+        const next = { ...state }
+        delete next.handoff
+        writeState(next)
+        log(`handoff 已注入系统提示 session=${sessionId} chars=${handoff.length}`)
+      }
     } catch (error) {
       log(`persona 注册失败：${error && error.stack ? error.stack : error}`)
     }
@@ -594,6 +648,9 @@ export function apply(ctx, config = {}) {
   const startNewSession = async (options = {}) => {
     const archiveOld = options.archiveOld !== false
     const wantedTitle = String(options.title || '').trim()
+    const handoffText = typeof options.handoff === 'string' ? options.handoff.trim() : ''
+    // 触发换段的就是用户刚说完的这句：它属于新的一段，不能跟着旧回放一起清掉。
+    const keepText = typeof options.keepText === 'string' ? options.keepText.trim() : ''
     const cwd = currentCwd()
     const preset = currentPreset()
     const state = readState()
@@ -623,28 +680,54 @@ export function apply(ctx, config = {}) {
       created = await ctx.sessionController.create(where)
     }
     const sessionId = created.sessionId
-    writeState({ sessionId, title: sessionTitle(), cwd, workspaceId, createdAt: Date.now() })
+    const nextState = {
+      sessionId,
+      title: sessionTitle(),
+      cwd,
+      workspaceId,
+      createdAt: Date.now(),
+      // 新的一段还没人说话：空闲换段只认「人类最后一句」，别拿建会话时间充数。
+      lastUserAt: 0,
+    }
+    if (handoffText) {
+      nextState.handoff = {
+        forSession: sessionId,
+        fromSessionId: state.sessionId || '',
+        text: handoffText,
+        at: Date.now(),
+      }
+    }
+    writeState(nextState)
     try {
       await ctx.sessionController.rename({ sessionId, title: sessionTitle() })
     } catch (error) {
       log(`rename failed: ${error}`)
     }
-    log(`created session ${sessionId} in ${cwd}${archiveOld ? '（换了新的一段）' : ''}`)
+    log(`created session ${sessionId} in ${cwd}${archiveOld ? '（换了新的一段）' : ''}${handoffText ? ` handoff=${handoffText.length}字` : ''}`)
     // create({workspaceId}) 正常会把会话挂进工作区，但实测有漏（2026-11-08：
     // session-6d19f96e 就是这么掉进侧栏「未分组」的），这里再核一次、没挂上就补插。
     if (workspaceId) {
       const attached = await adoptIntoWorkspace(workspaceId, sessionId)
       log(`workspace attach ${attached ? 'ok' : 'failed'} session=${sessionId} workspace=${workspaceId}`)
     }
-    return await ensurePersona(sessionId)
+    // 换段之后浮窗里不该还挂着上一段的对话：清掉本地回放，等新会话的快照。
+    // 但刚说的那一句属于新的一段（用户是说完这句才触发换段的），要跟着留下——
+    // 只发一条 history，连同清空和留下一起做，免得两条事件抢同一毫秒、顺序变成随机的。
+    const kept = rotationHistory(keepText)
+    historyTurns = kept.turns
+    pendingOwnText = kept.pending
+    emit({ type: 'history', turns: historyTurns.slice(), cursor: null })
+    await ensurePersona(sessionId)
+    void followSession(sessionId)
+    return sessionId
   }
 
-  const resolveSessionId = async () => {
+  const resolveSessionId = async (keepText = '') => {
     // 用户刚说过「开个新话题」：这一轮还在旧会话里收尾，下一句才切过去。
     if (pendingFresh) {
       const options = pendingFresh
       pendingFresh = null
-      return await startNewSession(options)
+      return await startNewSession({ ...options, keepText })
     }
     const cwd = currentCwd()
     const state = readState()
@@ -655,6 +738,11 @@ export function apply(ctx, config = {}) {
       log(`ensureWorkspace failed: ${error}`)
     }
     if (state.sessionId && (state.cwd || '') === cwd) {
+      // 刚换段、还没说过话：这时 Agent 可能还没建出来，resolveAgent 会失败，
+      // 不能因此再开一个空会话把交接丢了——直接用这个会话，第一句会把它建起来。
+      if (state.handoff && state.handoff.forSession === state.sessionId) {
+        return await ensurePersona(state.sessionId)
+      }
       try {
         const resolved = await ctx.sessionController.resolveAgent(state.sessionId)
         if (resolved && resolved.agent) {
@@ -685,7 +773,7 @@ export function apply(ctx, config = {}) {
       }
     }
     // 旧会话取不到了（删了/归档了），直接开新的；这里不去改一个不存在的会话。
-    return await startNewSession({ archiveOld: false })
+    return await startNewSession({ archiveOld: false, keepText })
   }
 
   const textOf = (content) => {
@@ -734,6 +822,11 @@ export function apply(ctx, config = {}) {
       for (const record of frame.records || []) {
         const event = record && record.event
         if (!event) continue
+        // 快照里带着历史请求头：重启后第一次换段也能用会话原来的模型写交接。
+        if (event.type === 'request/header') {
+          captureRoute(event)
+          continue
+        }
         if (event.type === 'user/message') {
           const kind = event.data && event.data.source && event.data.source.kind
           sources.add(String(kind))
@@ -745,9 +838,14 @@ export function apply(ctx, config = {}) {
           if (text) turns.push({ role: 'assistant', text })
         }
       }
-      emit({ type: 'history', turns, cursor: frame.cursor })
-      historyTurns = turns.slice()
-      log(`snapshot records=${(frame.records || []).length} turns=${turns.length} sources=${[...sources].join(',')}`)
+      // 换段后紧跟的那份快照往往抢在 DSH 把这句写进日志之前回来：
+      // 补在末尾，别让浮窗刚留下的那句又被空快照擦掉。
+      // （快照里已经有了也不撤 pendingOwnText——等这句真的以 user/message
+      //   回推一次再撤，免得同一次 upsert 被记两遍。）
+      const restored = withPendingTurn(turns, pendingOwnText)
+      emit({ type: 'history', turns: restored, cursor: frame.cursor })
+      historyTurns = restored.slice()
+      log(`snapshot records=${(frame.records || []).length} turns=${restored.length} sources=${[...sources].join(',')}`)
       return
     }
     if (frame.type === 'assistant-stream') {
@@ -768,7 +866,12 @@ export function apply(ctx, config = {}) {
         if (!isHuman(event)) return
         const text = textOf(event.data && event.data.content)
         if (text && !isNoise(text)) {
-          historyTurns.push({ role: 'user', text })
+          if (pendingOwnText && text === pendingOwnText) {
+            // 换段时已经补进浮窗、也记进 historyTurns 了：这句不再重复记一遍。
+            pendingOwnText = ''
+          } else {
+            historyTurns.push({ role: 'user', text })
+          }
           // 浮窗自己发出去的那句，浮窗在点发送时就已经贴进对话了；DSH 的回声
           // （source.rpcId 是我们造的 voice-*）只记进 history，不再回推，
           // 否则「插话」时这句子会在窗里出现两遍、还排到助手回复后面去。
@@ -790,6 +893,8 @@ export function apply(ctx, config = {}) {
         return
       }
       if (event.type === 'turn/end') {
+        // 一轮结束还没等到那句的回推，说明它没进日志：别让它跟着快照漂到以后。
+        pendingOwnText = ''
         emit({ type: 'turn-end', reason: event.data && event.data.reason ? event.data.reason : null })
       }
       return
@@ -844,12 +949,88 @@ export function apply(ctx, config = {}) {
     return transcript && typeof transcript.text === 'string' ? transcript.text.trim() : ''
   }
 
+  /**
+   * 让模型把上一段写成交接要点。只用「本会话最近一次请求」的 provider/model，
+   * 失败或超时就返回空串——换段照做，只是新一段没前情。
+   */
+  const buildHandoffSummary = async () => {
+    if (!liveBool('sessionHandoff', true)) return ''
+    const prepared = buildHandoffRequest(historyTurns)
+    if (!prepared) return ''
+    const service = ctx.get('llm')
+    if (!service || typeof service.stream !== 'function' || !lastRoute) {
+      log('handoff: 没有可用的模型路由，跳过交接摘要')
+      return ''
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 10_000)
+    let text = ''
+    try {
+      for await (const chunk of service.stream({
+        provider: lastRoute.provider,
+        model: lastRoute.model,
+        system: prepared.system,
+        messages: [{ role: 'user', content: [{ type: 'text', text: prepared.input }] }],
+        maxTokens: 500,
+        signal: controller.signal,
+        sessionId: voiceSessionId,
+      })) {
+        if (!chunk || typeof chunk !== 'object') continue
+        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text
+        else if (chunk.type === 'finish' && chunk.reason && chunk.reason.kind !== 'stop' && chunk.reason.kind !== 'max-tokens') break
+      }
+    } catch (error) {
+      log(`handoff summary failed: ${error && error.message ? error.message : error}`)
+      return ''
+    } finally {
+      clearTimeout(timer)
+    }
+    return cleanHandoff(text)
+  }
+
+  /**
+   * 空闲太久就在这一句之前换段（旧会话按时间改名留在侧栏），可选带上一段的交接要点。
+   * 只在真正有人要说话（submit）时调用——启动时只跟随会话，不能因为闲置就凭空建一个空会话。
+   * @param {string} keepText 这一句本身：换段清空回放时要留着它
+   * @returns {Promise<string>} 换了段就返回新会话 id；没换返回空串
+   */
+  const rotateIfIdle = async (keepText = '') => {
+    if (pendingFresh) return ''
+    // 上一句还在办（比如长任务收尾）：别把人正在办的事拆成两段。
+    if (voiceTurn > 0) return ''
+    const idleMinutes = liveNumber('sessionIdleMinutes', 30)
+    const state = readState()
+    if (!state.sessionId) return ''
+    const idle = shouldRotateSession({
+      now: Date.now(),
+      lastActiveAt: state.lastUserAt,
+      createdAt: state.createdAt,
+      idleMinutes,
+    })
+    if (!idle) return ''
+    // 没有人类发言可交接（刚建好的空会话、或快照还没回来）：换过去只会留一串空会话。
+    if (!historyTurns.some((turn) => turn && turn.role === 'user')) {
+      log('idle rotation skipped: no human history loaded')
+      return ''
+    }
+    const handoff = await buildHandoffSummary()
+    const sessionId = await startNewSession({ archiveOld: true, handoff, keepText })
+    log(`idle rotation: idleMinutes=${idleMinutes} handoff=${handoff ? `${handoff.length}字` : 'none'}`)
+    return sessionId || ''
+  }
+
   const submit = async (text) => {
     if (!text) {
       emit({ type: 'error', stage: 'input', message: '没听清，再说一次？' })
       return
     }
-    const sessionId = await resolveSessionId()
+    let sessionId = ''
+    try {
+      sessionId = await rotateIfIdle(text)
+    } catch (error) {
+      log(`idle rotation failed: ${error && error.stack ? error.stack : error}`)
+    }
+    if (!sessionId) sessionId = await resolveSessionId(text)
     emit({ type: 'transcript', text })
     // 默认插话：steer 进 next-step，当前这一轮还没结束就会在下一步被模型看到，
     // 不用等这轮干完（浮窗的语音和打字共用这一处，所以两种输入都改）。
@@ -862,7 +1043,14 @@ export function apply(ctx, config = {}) {
       content: [{ type: 'text', text }],
       clientTimeZone: timeZone,
     }, new AbortController().signal)
-    emit({ type: 'prompt', requestId, accepted: Boolean(result && result.accepted), text, mode: sendMode })
+    const accepted = Boolean(result && result.accepted)
+    if (!accepted && pendingOwnText === text) {
+      // 没接住的这句不该留在「新一段的历史」里（浮窗那边会显示错误提示）。
+      pendingOwnText = ''
+      historyTurns = historyTurns.filter((turn) => !(turn.role === 'user' && turn.text === text))
+    }
+    emit({ type: 'prompt', requestId, accepted, text, mode: sendMode })
+    touchActivity(sessionId)
     void followSession(sessionId)
   }
 
@@ -997,9 +1185,24 @@ export function apply(ctx, config = {}) {
   // 语音会话当前跑到第几轮：0 = 没在跑。工具可见性用它判断，独立于学习开关。
   let voiceTurn = 0
   ctx.on('session/event', (session, event) => {
-    if (session && voiceSessionId && session.id === voiceSessionId) {
+    if (session && event && voiceSessionId && session.id === voiceSessionId) {
       if (event.type === 'turn/start') voiceTurn = Number(event.data && event.data.turn) || 1
       else if (event.type === 'turn/end') voiceTurn = 0
+      else if (event.type === 'request/header') captureRoute(event)
+      else if (event.type === 'user/message' && isHuman(event)) {
+        // 在 DSH 界面里直接打字也算「人在用」：别把刚聊过的对话当成闲置拆段。
+        const text = textOf(event.data && event.data.content)
+        if (text && !isNoise(text)) touchActivity(voiceSessionId)
+      } else if (event.type === 'tool/call') {
+        // 工具跑起来（打印、微信这些动辄十几秒）要让浮窗知道，不然窗口看着像卡死。
+        const data = event.data || {}
+        emit({ type: 'tool-start', name: String(data.name || ''), callId: String(data.callId || ''), seq: event.seq })
+      } else if (event.type === 'tool/result') {
+        const data = event.data || {}
+        const message = data.message || {}
+        const callId = String(message.toolCallId || (message.source && message.source.callId) || '')
+        emit({ type: 'tool-end', callId, seq: event.seq })
+      }
     }
     if (!learningEnabled()) return
     try {

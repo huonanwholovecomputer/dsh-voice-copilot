@@ -14,6 +14,8 @@
   --muted-dim: #666d79;
   --blue: #4f8cff;
   --blue-soft: rgba(79, 140, 255, 0.12);
+  /* 跑工具时的提示色：比「正在思考」的蓝更实，一眼能看出是在干活 */
+  --amber: #f0c48a;
   --red: #ff6b6b;
   --font: "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
 }
@@ -506,6 +508,25 @@ body {
 .thinking.on {
   display: inline-flex;
   animation: thinking-in 0.18s ease-out;
+}
+
+/* 工具名可能很长（mcp__xxx__yyy、voice_who…）：留一行、超出打点，别把正文挤变形 */
+.thinking-text {
+  max-width: 380px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 跑工具时这行比「正在思考」更实在：给个偏暖的颜色，和等模型区分开 */
+.thinking.tool {
+  color: var(--amber);
+}
+
+.thinking.tool .thinking-dots i {
+  background: var(--amber);
 }
 
 .thinking-dots {

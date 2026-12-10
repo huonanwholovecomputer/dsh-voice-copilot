@@ -132,6 +132,22 @@ xiaoyin-persona/learning/
 
 3. 改完拿同一批 `xiaoyin-persona/learning/` 数据重跑报告，对比失败率与耗时，而不是凭感觉说「变好了」。
 
+### 2026-12-10 的一次复盘（可照着做）
+
+数据：`--days 14`，61 轮 / 465 次工具 / 失败 11（2%），p50 47 s、p95 177 s；当天两轮 278 s + 222 s。
+
+看清楚的是三件事，改的也都是「一句话就能改对」的地方：
+
+| 记录里看到的 | 改哪里 | 怎么验 |
+| --- | --- | --- |
+| 12-09 `print_start` 连着两次 busy，第一次等 30 s、换一页再等 45 s，共烧 77 s | persona 五：busy 时**换页重试也算连环重试**，别把 `wait_seconds` 越调越大 | 下一次出纸高峰看 `print_start` 的失败率与耗时 |
+| 12-09 `print_update_tab` 把宿舍房间号填进 `delivery_location`（只认楼栋枚举） | persona 五：写出五个合法值，房间号进 `remark` | 同上，看 `code=invalid` 是否消失 |
+| 11-18 之后台账再没刷新，而 `wechat_file_search` 回包只给 `ready=true`；0 命中时小印会往「没落盘，请重发」上想 | 桥 `mcp_server.py`：回包加 `index_age_hours`/`index_stale`，过期又 0 命中时 hint 要求先 `wechat_file_ledger(refresh=true)` 再下结论；persona 四.15 同步这条 | `bridge/test_file_search_stale.py`（假台账，纯离线） |
+
+另外补了两条纯提示词的经验：`print_inspect_file` 对 `.doc/.docx` 一定回 `needs_conversion`（别先体检，
+直接进标签页等页数）；要连跑几步才有结论时先把已知的说一句再动手——当天第一轮闷头查了 4 分半没出声，
+店主直接说「继续」把它掐了。
+
 ## 边界
 
 - 这是**记录**，不是训练：不改模型权重，也不做在线学习。

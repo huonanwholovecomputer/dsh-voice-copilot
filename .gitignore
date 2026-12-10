@@ -32,3 +32,5 @@ xiaoyin-persona/tools/_ui_probe/*.png
 
 # ── 含本机真实订单数据的文档 ─────────────────────────────────────────
 xiaoyin-persona/docs/订单文件来源_*.md
+# 复盘文档是真实对话摘要（顾客名、订单、金额），只在本地留底
+xiaoyin-persona/docs/小印复盘_*.md

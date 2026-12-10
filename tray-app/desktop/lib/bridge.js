@@ -2,7 +2,7 @@
  * 与 DSH 插件（仓库根的 index.js）之间的文件队列桥——和 app/bridge.py 完全同构。
  *
  *   queue/<id>.json   ->  {kind: text|voice|cancel|ping, ...}
- *   events/*.json     <-  {type: ready|transcript|reply-start|assistant-message|done|turn-end|error|history|...}
+ *   events/*.json     <-  {type: ready|transcript|reply-start|assistant-message|done|turn-end|error|history|tool-start|tool-end|...}
  *
  * 不开端口、不碰 DSH 的 HTTP 鉴权，两边只靠这一个目录说话。
  * 写文件一律「先写 .tmp 再 rename」，避免插件读到半个 JSON。

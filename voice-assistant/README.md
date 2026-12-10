@@ -16,16 +16,17 @@ bundle 名 `@local/dsh-voice-copilot`，DSH profile 里以 `link:` 指向仓库�
 | `learning.js` | 学习记录落盘（`learning/turns/YYYY-MM-DD.jsonl`），按 `seq` 去重，卸载时把半轮标 `interrupted` |
 | `courses.js` | `voice_courses`：调本机 `kbmon` 查课表，日期/时段解析在 JS 侧 |
 | `name-resolver.js` / `pinyin-match.js` | `voice_who`：把听错的汉字按拼音定位到人 |
+| `session-policy.js` | 会话轮转的纯策略：空闲判定、交接摘要请求与清洗（`node --test` 直接验） |
 | `locale/{en,zh}.json`、`icon.svg` | 插件页文案与图标 |
-| `test/` | `node --test` 用的 9 个 `.mjs` |
+| `test/` | `node --test` 用的 10 个 `.mjs` |
 | `tools/` | 语音调试脚本（`probe_*.py`、`_snap*.py`、`who_bench.mjs`），不属于运行时 |
 
 ## 一次语音请求怎么走
 
 1. 浮窗把 `{"kind":"voice","wav":"…\\audio\\<ts>.wav","text":"昨天是monday。","language":"zh"}` 写进 `<dataDir>/queue/`。
 2. `index.js` 看到有 `text` 就直接用（本机 `speechToText` 服务是空的，不碰它），否则才走宿主的转写。
-3. 会话由 `agentPreset` + `cwd` 决定；`state.json` 记着当前语音会话 id，没有就按标题「语音浮窗」找/建。
-4. 每轮的流式片段、整段回复、状态变化都写成事件文件；浮窗轮询后贴进窗里。
+3. 会话由 `agentPreset` + `cwd` 决定；`state.json` 记着当前语音会话 id，没有就按标题「语音浮窗」找/建。距上一句人类发言超过 `sessionIdleMinutes`（默认 30 分钟）时，下一句会自动开新的一段：旧会话按时间改名留在侧栏，新会话开头带一份「上一段交接」要点（`sessionHandoff`，默认开）。
+4. 每轮的流式片段、整段回复、工具调用（`tool-start`/`tool-end`，浮窗据此显示「正在调用工具：…」）、状态变化都写成事件文件；浮窗轮询后贴进窗里。
 5. 「回到会话」时浮窗写一张 `{kind:'open'}` 条子，宿主挂到 `/__dsh-voice-copilot/open-session`，`client.js` 轮询取走后调 `uiWorkspace.openSession()` 真正切过去（切会话只能页面侧做）。
 
 用户填的「提示词 / 人设」会注册成这个语音会话的系统提示段（`{{name}}` 替换成称呼），只在该会话的 Agent 上生效，不污染主界面其他会话。
@@ -44,6 +45,7 @@ bundle 名 `@local/dsh-voice-copilot`，DSH profile 里以 `link:` 指向仓库�
 | 监听唤醒词 / 关唤醒词时释放麦克风 | 前者只关 KWS 解码；勾后者连采音流一起放掉（任务栏麦克风图标灭），按热键才临时开麦，代价是没有 600 ms 预录 |
 | 声纹 / 声纹阈值 | 只认机主，阈值默认 `0.5`，越高越严 |
 | 语音会话预设 / 工作区目录 | 留空就用 `agent.json` 里声明的值（过渡期覆盖项） |
+| 空闲换段 / 换段交接 | 空闲超过 N 分钟（默认 30，`0` = 关闭）后下一句自动进新会话；换段时让模型写 5–8 条交接要点注入新会话，默认开 |
 | 静音判定 / 最长录音 / 识别语言 | 端点与 SenseVoice 参数 |
 | 学习记录开关 / 目录 | 默认开，记到 `<dataDir>/learning`；本机指到 `xiaoyin-persona/learning/` |
 | 记录截断（思考/参数/返回） | 默认 4000 / 2000 / 1500 字符，超出截断但保留原长 |

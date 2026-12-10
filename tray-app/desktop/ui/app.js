@@ -50,6 +50,7 @@
   const emptyEl = $('empty')
   const hintText = $('hintText')
   const statusEl = $('status')
+  const statusTextEl = $('statusText')
   const micRetry = $('micRetry')
   const timerEl = $('timer')
   const meterEl = $('meter')
@@ -84,6 +85,8 @@
     hint: '说「语音助手」就能叫出来，或按 Ctrl+Alt+J',
     recordingMs: 0,
     error: '',
+    // 正在跑的工具名；非空时底部那行显示「正在调用工具」而不是「正在思考」
+    tool: '',
   }
 
   let lastStateAt = performance.now()
@@ -115,8 +118,13 @@
     hintText.classList.toggle('err', isError || micFailed)
     micRetry.classList.toggle('show', micFailed)
 
-    // 「思考中」只在等第一个字的时候出现：说完了、模型还在想，界面不能像卡死
-    if (statusEl) statusEl.classList.toggle('on', state.phase === 'thinking')
+    // 「思考中」只在等第一个字的时候出现：说完了、模型还在想，界面不能像卡死。
+    // 正在跑工具时换成「调用工具中」，并把标签名带到会话底部那一行里。
+    const tool = String(state.tool || '')
+    if (statusEl) {
+      statusEl.classList.toggle('on', state.phase === 'thinking' || (Boolean(tool) && state.phase === 'replying'))
+      if (statusTextEl) statusTextEl.textContent = tool ? '调用工具中' : '思考中'
+    }
     syncTyping()
 
     if (state.phase === 'recording') {
@@ -382,6 +390,9 @@
 
   function awaitingReply() {
     const phase = state.phase
+    // 工具在跑就一定有话要等：这时哪怕上一条已经是助手消息（工具调用的中场），
+    // 这一行也得留着，否则十几秒的工具调用期间窗口看着就是死的。
+    if (state.tool) return messages.length > 0
     if (phase !== 'thinking' && phase !== 'replying') return false
     if (messages.length === 0) return false
     const last = messages[messages.length - 1]
@@ -403,6 +414,10 @@
   }
 
   function syncTyping(stick) {
+    // 文案跟着状态走：跑工具时直接说是哪个工具，别让用户以为模型在空转。
+    const label = state.tool ? `正在调用工具：${state.tool}` : '正在思考'
+    if (typingText.textContent !== label) typingText.textContent = label
+    typingRow.classList.toggle('tool', Boolean(state.tool))
     const want = awaitingReply()
     if (want) {
       if (typingOn || typingTimer) return
@@ -435,6 +450,7 @@
       state.recordingMs = Math.max(0, payload.recordingMs)
     }
     if (typeof payload.error === 'string') state.error = payload.error
+    if (typeof payload.tool === 'string') state.tool = payload.tool.trim()
     lastStateAt = performance.now()
     if (state.phase !== 'recording') {
       state.level = 0
