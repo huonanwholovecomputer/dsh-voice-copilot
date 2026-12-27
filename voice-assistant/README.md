@@ -16,6 +16,7 @@ bundle 名 `@local/dsh-voice-copilot`，DSH profile 里以 `link:` 指向仓库�
 | `learning.js` | 学习记录落盘（`learning/turns/YYYY-MM-DD.jsonl`），按 `seq` 去重，卸载时把半轮标 `interrupted` |
 | `courses.js` | `voice_courses`：调本机 `kbmon` 查课表，日期/时段解析在 JS 侧 |
 | `name-resolver.js` / `pinyin-match.js` | `voice_who`：把听错的汉字按拼音定位到人 |
+| `wuuud-auth.js` | 读本机微信只读接口的端口与可选 Bearer Token（兼容原 wuuud 2.9.0；当前 `weflow-cli` 网关忽略 Token） |
 | `session-policy.js` | 会话轮转的纯策略：空闲判定、交接摘要请求与清洗（`node --test` 直接验） |
 | `locale/{en,zh}.json`、`icon.svg` | 插件页文案与图标 |
 | `test/` | `node --test` 用的 10 个 `.mjs` |
@@ -103,7 +104,7 @@ voice_who({ action: "resolve", heard: "他一乐", context: "帮我打一下他�
   结论：软工2301 拓亦乐（0.858）  可以说：是软工2301 拓亦乐吧？他 12 分钟前还说过话。
 ```
 
-- **取人**：wuuud（原 WCDA）的实时联系人 + 会话列表（`DSH_XIAOYIN_CONTACTS_URL` / `DSH_XIAOYIN_SESSIONS_URL` 可改），再用 `ledger.db` 会话名和 `name_aliases.json` 补；任一环缺了都不报错，只是候选池小一点。wuuud 2.9.0 起接口要 Bearer Token、联系人分页默认 80 条——`wuuud-auth.js` 自动读 `runtime_settings.json` 的 `mcp_token`，默认 URL 带 `limit=2000`。
+- **取人**：本机微信只读接口的实时联系人 + 会话列表（`DSH_XIAOYIN_CONTACTS_URL` / `DSH_XIAOYIN_SESSIONS_URL` 可改），再用 `ledger.db` 会话名和 `name_aliases.json` 补；任一环缺了都不报错，只是候选池小一点。解析后端变更沿革：原 WCDA（native core 于 2026-12-17 过期）→ wuuud 2.9.0（试用约 2026-12-23 到期停用）→ **2026-12-25 起本机 `10392` 改为 `weflow-cli` 只读兼容网关**（沿用旧 `/api/chat/*` GET 接口与字段，无需 wuuud 桌面版与会员；无 SSE，新消息走轮询）。`wuuud-auth.js` 仍保留：默认 URL 带 `limit=2000`，并兼容读取历史 wuuud 2.9.0 的 `runtime_settings.json` `mcp_token`（新网关忽略 Token）。
 - **比拼音**：拆声母/韵母做滑动窗口；混淆类（`z/zh/j`、`c/ch/q`、`s/sh/x`、`n/l`、`f/h`、`r/l`；`an/ang`、`en/eng`、`in/ing`、`ian/iang`、`uan/uang`、`eng/ong`、`o/uo`、`ei/ie`）同类给高分，跨类退回编辑距离。所以「他一乐 → 拓亦乐」0.833、「黄虎 → 皇甫韩心」0.93、「马洪陶 → 马宏涛」1.0。
 - **定人**：`0.85 × 拼音 + 0.15 × 近期活跃`（≤1h 满分、≤6h 0.85、≤24h 0.7、≤3d 0.45、≤7d 0.25、更久 0.05）；说「文件/作业/东西」且这人 7 天内真发过文件再加 0.03。
 - **给结论**：拼音 ≥ 0.78、综合 ≥ 0.80、且领先第二名 ≥ 0.05 才 `confident`，否则 `ask` 给 1–2 个候选，都不像就 `none`。0.55 以下的候选不出现。默认只比人，用户真说群名时结果提示带 `includeGroups=true` 再试。
