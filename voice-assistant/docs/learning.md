@@ -87,9 +87,10 @@ xiaoyin-persona/learning/
 - 手机号 `1[3-9]xxxxxxxxx` → `138****5678`
 - 身份证 18 位 → 前 4 位 + 14 个 `*`
 - `wxid_xxx` → `wxid_***`
+- `Authorization: Bearer/Basic …`、URL 里的 `key`/`token`/`secret` 参数、`sk-`/`AIza` 开头的厂商 key、JWT → `[redacted]`
 
 工具参数、工具返回、思考、回复、notes 的标题与详情都过同一道脱敏。它只挡「一眼能认出来的
-号码」，不挡姓名、地址、业务内容——`xiaoyin-persona/learning/` 默认不进 git，也是为了这个。
+号码和凭据」，不挡姓名、地址、业务内容——`xiaoyin-persona/learning/` 默认不进 git，也是为了这个。
 
 ## 配置
 
@@ -442,4 +443,3 @@ Ctrl+Alt+W  →  Ctrl+F  →  打全名  →  Enter  →  Ctrl+V  →  Enter
 
 发文件（`wechat_send_file`）仍走旧的粘贴路径。拖文件到聊天窗口需要真实的
 `WM_DROPFILES` 或剪贴板文件对象，比发文字复杂，等店主验收发文字之后再谈。
-

@@ -15,26 +15,28 @@
  *      下次同样听错时字面直接命中，分数 1.0。
  *
  * 数据来源全部只读、且都可缺：
- *   - 联系人 / 会话：WeChatDataAnalysis 的本地接口（DSH_XIAOYIN_CONTACTS_URL / _SESSIONS_URL 可改）；
- *   - 没起 WCDA 或没配台账时退到 ledger.db 里的会话名；再没有就只剩别名表。
+ *   - 联系人 / 会话：wuuud（原 WCDA）的本地接口，自动带 API Token（DSH_XIAOYIN_CONTACTS_URL / _SESSIONS_URL 可改）；
+ *   - 没起 wuuud 或没配台账时退到 ledger.db 里的会话名；再没有就只剩别名表。
  * 不刷新索引、不改台账、不动微信数据。
  */
 import fs from 'node:fs'
-import http from 'node:http'
 import path from 'node:path'
 
 import { bestWindow, initialsOf, stripNotes, syllablesOf } from './pinyin-match.js'
+import { fetchWuuudJson, wuuudBaseUrl } from './wuuud-auth.js'
 
 const DEFAULT_CONTACTS_URL =
   String(process.env.DSH_XIAOYIN_CONTACTS_URL || '').trim() ||
-  'http://127.0.0.1:10392/api/chat/contacts?include_friends=true&include_groups=true'
+  // wuuud 2.9.0 起联系人分页，默认只给 80 条；这里一次要全量（与旧版行为一致）。
+  `${wuuudBaseUrl()}/api/chat/contacts?include_friends=true&include_groups=true&limit=2000`
 const DEFAULT_SESSIONS_URL =
   String(process.env.DSH_XIAOYIN_SESSIONS_URL || '').trim() ||
-  'http://127.0.0.1:10392/api/chat/sessions?limit=2000'
+  `${wuuudBaseUrl()}/api/chat/sessions?limit=2000`
 
 const CONTACTS_TTL_MS = 5 * 60_000
 const SESSIONS_TTL_MS = 45_000
-const FETCH_TIMEOUT_MS = 3_000
+// 2026-12-25：后端经本机兼容网关读取（冷读约 3–5s，热缓存 <100ms），放宽给冷启动。
+const FETCH_TIMEOUT_MS = 10_000
 // 只保留拼音分过线的候选：低于 0.5 基本是「压根不像」。
 const MIN_PHONETIC = 0.5
 const MAX_CANDIDATES = 4
@@ -161,29 +163,6 @@ export function formatAgo(minutes) {
   if (minutes < 48 * 60) return '昨天'
   if (minutes < 30 * 24 * 60) return `${Math.round(minutes / 1440)} 天前`
   return `${Math.round(minutes / (30 * 1440))} 个月前`
-}
-
-function fetchJson(url, timeoutMs) {
-  return new Promise((resolve, reject) => {
-    const request = http.get(url, { timeout: timeoutMs }, (response) => {
-      const chunks = []
-      response.on('data', (chunk) => chunks.push(chunk))
-      response.on('end', () => {
-        if (response.statusCode !== 200) {
-          reject(new Error(`HTTP ${response.statusCode}`))
-          return
-        }
-        try {
-          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
-        } catch (error) {
-          reject(error)
-        }
-      })
-      response.on('error', reject)
-    })
-    request.on('timeout', () => request.destroy(new Error('timeout')))
-    request.on('error', reject)
-  })
 }
 
 /** 联系人接口 → 可参与比对的人。备注、昵称都算「名字的一种写法」。 */
@@ -455,7 +434,7 @@ export function createNameResolver(options = {}) {
   const ledgerDbOf = typeof options.ledgerDb === 'function' ? options.ledgerDb : () => options.ledgerDb || ''
   const contactsUrl = asText(options.contactsUrl) || DEFAULT_CONTACTS_URL
   const sessionsUrl = asText(options.sessionsUrl) || DEFAULT_SESSIONS_URL
-  const getJson = typeof options.fetchJson === 'function' ? options.fetchJson : fetchJson
+  const getJson = typeof options.fetchJson === 'function' ? options.fetchJson : fetchWuuudJson
 
   let contactsState = { at: 0, people: [], ok: false, pending: null }
   let sessionsState = { at: 0, sessions: new Map(), ok: false, pending: null }

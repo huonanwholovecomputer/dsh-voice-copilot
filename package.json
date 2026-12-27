@@ -25,6 +25,7 @@
     "voice-assistant/lease.js",
     "voice-assistant/courses.js",
     "voice-assistant/name-resolver.js",
+    "voice-assistant/wuuud-auth.js",
     "voice-assistant/pinyin-match.js",
     "voice-assistant/session-policy.js",
     "voice-assistant/icon.svg",

@@ -21,11 +21,24 @@ import path from 'node:path'
 const PHONE = /(?<!\d)(1[3-9]\d{9})(?!\d)/g
 const ID_CARD = /(?<!\d)(\d{17}[\dXx])(?!\d)/g
 const WXID = /wxid_[A-Za-z0-9_-]{4,}/gi
+// 凭据脱敏（纯正则、无外部依赖）。
+// 先处理凭据再处理手机号/身份证，避免 token 里的数字串被局部打码后仍残留其余部分。
+const AUTH_HEADER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi
+const URL_SECRET = /([?&;](?:key|api[_-]?key|apikey|access[_-]?token|token|secret)=)[^&\s"'<>]+/gi
+const SK_KEY = /\bsk-[A-Za-z0-9_-]{8,}/g
+const GOOGLE_KEY = /\bAIza[0-9A-Za-z_-]{30,}/g
+const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}/g
+const REDACTED = '[redacted]'
 
-/** 基础脱敏：手机号留前 3 后 4，身份证与 wxid 整段打码。 */
+/** 基础脱敏：手机号留前 3 后 4，身份证与 wxid 整段打码；Authorization、URL 密钥、厂商 key 与 JWT 打码。 */
 export function redactText(text) {
   if (typeof text !== 'string' || text === '') return ''
   return text
+    .replace(AUTH_HEADER, (_, scheme) => `${scheme} ${REDACTED}`)
+    .replace(URL_SECRET, (_, prefix) => `${prefix}${REDACTED}`)
+    .replace(SK_KEY, REDACTED)
+    .replace(GOOGLE_KEY, REDACTED)
+    .replace(JWT, REDACTED)
     .replace(ID_CARD, (match) => `${match.slice(0, 4)}${'*'.repeat(14)}`)
     .replace(PHONE, (match) => `${match.slice(0, 3)}****${match.slice(-4)}`)
     .replace(WXID, 'wxid_***')

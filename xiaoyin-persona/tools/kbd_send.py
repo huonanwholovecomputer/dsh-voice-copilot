@@ -347,14 +347,53 @@ def grab(tag: str) -> str:
 # 只读核验（走 bridge HTTP，不 import wechatauto）
 # ---------------------------------------------------------------------------
 
-API_BASE = os.environ.get("WXCHAT_API_BASE", "http://127.0.0.1:10392")
+API_BASE = os.environ.get("WXCHAT_API_BASE", "http://127.0.0.1:10392").rstrip("/")
+
+
+def _api_auth_headers(extra: dict | None = None) -> dict:
+    """wuuud 2.9.0+ 的只读接口要 Authorization: Bearer <mcp_token>。
+
+    Token 在 %APPDATA%\\wechat-data-analysis-desktop\\output\\runtime_settings.json
+    （wuuud 仍沿用旧数据目录名）；每次现读，设置页重置 Token 后自动跟上。
+    """
+    headers = dict(extra or {})
+    token = str(os.environ.get("WXCHAT_MCP_TOKEN") or "").strip()
+    if not token:
+        appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        data_dir = Path(os.environ.get("WXCHAT_WUUUD_DATA_DIR") or Path(appdata) / "wechat-data-analysis-desktop")
+        candidates: list[Path] = []
+        override = str(os.environ.get("WXCHAT_RUNTIME_SETTINGS") or "").strip()
+        if override:
+            candidates.append(Path(override))
+        try:
+            settings = json.loads((data_dir / "desktop-settings.json").read_text(encoding="utf-8-sig"))
+            output_dir = str(settings.get("outputDir") or "").strip()
+            if output_dir:
+                candidates.append(Path(output_dir) / "runtime_settings.json")
+        except Exception:  # noqa: BLE001
+            pass
+        candidates.append(data_dir / "output" / "runtime_settings.json")
+        for path in candidates:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8-sig"))
+                token = str(data.get("mcp_token") or "").strip()
+                if token:
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    return headers
 
 
 def recent_messages(who: str, limit: int = 5) -> list[dict]:
     """读最近几条消息（只读）。失败返回空列表。"""
     qs = urllib.parse.urlencode({"username": who, "limit": limit, "order": "desc"})
     try:
-        with urllib.request.urlopen(f"{API_BASE}/api/chat/messages?{qs}", timeout=15) as r:
+        request = urllib.request.Request(
+            f"{API_BASE}/api/chat/messages?{qs}", headers=_api_auth_headers()
+        )
+        with urllib.request.urlopen(request, timeout=15) as r:
             payload = json.loads(r.read().decode("utf-8"))
         return list(payload.get("messages") or [])
     except Exception:
@@ -618,7 +657,10 @@ def _resolve_username(who: str) -> str:
         return who
     qs = urllib.parse.urlencode({"q": who, "limit": 20})
     try:
-        with urllib.request.urlopen(f"{API_BASE}/api/chat/search?{qs}", timeout=15) as r:
+        request = urllib.request.Request(
+            f"{API_BASE}/api/chat/search?{qs}", headers=_api_auth_headers()
+        )
+        with urllib.request.urlopen(request, timeout=15) as r:
             payload = json.loads(r.read().decode("utf-8"))
         for hit in payload.get("hits") or []:
             if (hit.get("name") or "").strip() == who:

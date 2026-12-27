@@ -9,28 +9,30 @@
  * 台账是 WAL 模式，两边同时写由 busy_timeout 兜住。
  */
 
-import http from 'node:http'
-
 import { MODES, analyze, applyPlan, hasSnapshot, loadChats, saveSnapshot, undoSnapshot } from './whitelist-policy.js'
+import { fetchWuuudJson, wuuudBaseUrl } from '../../../../voice-assistant/wuuud-auth.js'
 
 const MAX_BODY_BYTES = 64 * 1024
 
 // 台账里的 name 是「上次刷新那一刻」的快照，改完备注不会自己变。
-// 页面每次读都顺手问一次 WCDA 的实时联系人接口（备注 > 昵称 > 微信号，
+// 页面每次读都顺手问一次 wuuud（原 WCDA）的实时联系人接口（备注 > 昵称 > 微信号，
 // 由后端按实时库解析），拿实时显示名覆盖台账名，页面就不再停在旧备注上。
-// WCDA 没在跑 / 超时就静默回落到台账名，页面照常可用。
+// wuuud 没在跑 / 超时 / Token 没读到就静默回落到台账名，页面照常可用。
+// wuuud 2.9.0 起接口要 Bearer Token，联系人默认每页 80 条 —— fetchWuuudJson 自动带
+// Token，URL 显式 limit=2000 一次拉全。
 const LIVE_CONTACTS_URL =
   String(process.env.DSH_XIAOYIN_CONTACTS_URL || '').trim() ||
-  'http://127.0.0.1:10392/api/chat/contacts?include_friends=true&include_groups=true'
+  `${wuuudBaseUrl()}/api/chat/contacts?include_friends=true&include_groups=true&limit=2000`
 // 同理，新加的会话（刚通过好友、刚被拉进群）在台账刷新的那一刻之前根本不在 chats 表里。
 // 页面每次读也顺手问一次实时会话列表，把台账里还没有的会话补登记进去：
 // 先以「0 份文件、默认纳入」的形式出现，下次台账刷新再补齐文件统计。
 const LIVE_SESSIONS_URL =
   String(process.env.DSH_XIAOYIN_SESSIONS_URL || '').trim() ||
-  'http://127.0.0.1:10392/api/chat/sessions?limit=2000'
+  `${wuuudBaseUrl()}/api/chat/sessions?limit=2000`
 const LIVE_NAMES_TTL_MS = 10_000
 const LIVE_NAMES_MISS_TTL_MS = 30_000
-const LIVE_NAMES_TIMEOUT_MS = 1_500
+// 2026-12-25：后端经本机兼容网关读取，给冷缓存/预热留余量；热缓存仍 <100ms。
+const LIVE_NAMES_TIMEOUT_MS = 5_000
 const LIVE_SESSIONS_TTL_MS = 10_000
 const LIVE_SESSIONS_MISS_TTL_MS = 30_000
 
@@ -78,29 +80,6 @@ function firstText(...values) {
   return ''
 }
 
-function fetchJson(url, timeoutMs) {
-  return new Promise((resolve, reject) => {
-    const request = http.get(url, { timeout: timeoutMs }, (response) => {
-      const chunks = []
-      response.on('data', (chunk) => chunks.push(chunk))
-      response.on('end', () => {
-        if (response.statusCode !== 200) {
-          reject(new Error(`HTTP ${response.statusCode}`))
-          return
-        }
-        try {
-          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
-        } catch (error) {
-          reject(error)
-        }
-      })
-      response.on('error', reject)
-    })
-    request.on('timeout', () => request.destroy(new Error('timeout')))
-    request.on('error', reject)
-  })
-}
-
 /** 实时联系人列表 → username → 显示名（后端已经按 备注 > 昵称 > 微信号 排好优先级）。 */
 export function liveContactsToNames(payload) {
   const names = new Map()
@@ -132,7 +111,7 @@ async function getLiveDisplayNames() {
   const now = Date.now()
   if (liveNamesState.names && now - liveNamesState.at < liveNamesState.ttl) return liveNamesState.names
   if (liveNamesState.pending) return liveNamesState.pending
-  const task = fetchJson(LIVE_CONTACTS_URL, LIVE_NAMES_TIMEOUT_MS)
+  const task = fetchWuuudJson(LIVE_CONTACTS_URL, LIVE_NAMES_TIMEOUT_MS)
     .then((payload) => liveContactsToNames(payload))
     .catch(() => new Map())
     .then((names) => {
@@ -210,7 +189,7 @@ async function getLiveSessions() {
   const now = Date.now()
   if (liveSessionsState.sessions && now - liveSessionsState.at < liveSessionsState.ttl) return liveSessionsState.sessions
   if (liveSessionsState.pending) return liveSessionsState.pending
-  const task = fetchJson(LIVE_SESSIONS_URL, LIVE_NAMES_TIMEOUT_MS)
+  const task = fetchWuuudJson(LIVE_SESSIONS_URL, LIVE_NAMES_TIMEOUT_MS)
     .then((payload) => liveSessionsToMap(payload))
     .catch(() => new Map())
     .then((sessions) => {

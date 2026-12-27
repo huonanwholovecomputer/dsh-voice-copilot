@@ -13,16 +13,16 @@
  * 只用联系人名单本身（人名部分），不含群名；每条 3 次抽样。
  */
 import fs from 'node:fs'
-import http from 'node:http'
 
 import { initialsOf, syllablesOf } from '../pinyin-match.js'
 import { aliasPeople, decide, normalizeContacts, rankPeople, readAliasBook } from '../name-resolver.js'
+import { fetchWuuudJson, wuuudBaseUrl } from '../wuuud-auth.js'
 
 const LEXICON = JSON.parse(fs.readFileSync(new URL('../../tray-app/desktop/data/pinyin.json', import.meta.url), 'utf8'))
 const INITIAL_GROUPS = [['zh', 'z', 'j'], ['ch', 'c', 'q'], ['sh', 's', 'x'], ['n', 'l'], ['f', 'h'], ['r', 'l']]
 const FINAL_GROUPS = [['an', 'ang'], ['en', 'eng'], ['in', 'ing'], ['ian', 'iang'], ['uan', 'uang'], ['eng', 'ong'], ['o', 'uo'], ['ei', 'ie']]
 const CONTACTS_URL = String(process.env.DSH_XIAOYIN_CONTACTS_URL || '').trim()
-  || 'http://127.0.0.1:10392/api/chat/contacts?include_friends=true&include_groups=true'
+  || `${wuuudBaseUrl()}/api/chat/contacts?include_friends=true&include_groups=true&limit=2000`
 
 function toneless(pinyin) {
   return String(pinyin || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ü/g, 'u').toLowerCase()
@@ -96,21 +96,6 @@ function corrupt(name, mode, seed) {
   return null
 }
 
-function fetchJson(url, timeoutMs = 4000) {
-  return new Promise((resolve, reject) => {
-    const request = http.get(url, { timeout: timeoutMs }, (response) => {
-      const chunks = []
-      response.on('data', (chunk) => chunks.push(chunk))
-      response.on('end', () => {
-        try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))) } catch (error) { reject(error) }
-      })
-      response.on('error', reject)
-    })
-    request.on('timeout', () => request.destroy(new Error('timeout')))
-    request.on('error', reject)
-  })
-}
-
 /** 只留「人名」部分：去掉「软工2301 」这类班级前缀、尾巴上的标点/罗马数字，模拟用户只说名字。 */
 function personalName(display) {
   const text = String(display || '').trim()
@@ -176,7 +161,7 @@ let contactPayload
 if (fileIndex >= 0) {
   contactPayload = JSON.parse(fs.readFileSync(args[fileIndex + 1], 'utf8'))
 } else {
-  contactPayload = await fetchJson(CONTACTS_URL)
+  contactPayload = await fetchWuuudJson(CONTACTS_URL)
 }
 const people = [...normalizeContacts(contactPayload), ...aliasPeople(readAliasBook(args.includes('--aliases')
   ? args[args.indexOf('--aliases') + 1] : ''))]

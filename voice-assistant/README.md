@@ -49,7 +49,7 @@ bundle 名 `@local/dsh-voice-copilot`，DSH profile 里以 `link:` 指向仓库�
 | 静音判定 / 最长录音 / 识别语言 | 端点与 SenseVoice 参数 |
 | 学习记录开关 / 目录 | 默认开，记到 `<dataDir>/learning`；本机指到 `xiaoyin-persona/learning/` |
 | 记录截断（思考/参数/返回） | 默认 4000 / 2000 / 1500 字符，超出截断但保留原长 |
-| 落盘脱敏 | 默认开：手机号、身份证、`wxid_` 打码 |
+| 落盘脱敏 | 默认开：手机号、身份证、`wxid_`、Authorization、URL 密钥、厂商 key 与 JWT 打码 |
 | 教务监视器目录 / python 解释器 | `voice_courses` 用；目录留空用 `agent.json` 的 `settings.kbmonDir` |
 | `voiceHost` | `auto` / `stable` / `next`，见根 README「两个桌面端同时开着」 |
 
@@ -103,7 +103,7 @@ voice_who({ action: "resolve", heard: "他一乐", context: "帮我打一下他�
   结论：软工2301 拓亦乐（0.858）  可以说：是软工2301 拓亦乐吧？他 12 分钟前还说过话。
 ```
 
-- **取人**：WeChatDataAnalysis 的实时联系人 + 会话列表（`DSH_XIAOYIN_CONTACTS_URL` / `DSH_XIAOYIN_SESSIONS_URL` 可改），再用 `ledger.db` 会话名和 `name_aliases.json` 补；任一环缺了都不报错，只是候选池小一点。
+- **取人**：wuuud（原 WCDA）的实时联系人 + 会话列表（`DSH_XIAOYIN_CONTACTS_URL` / `DSH_XIAOYIN_SESSIONS_URL` 可改），再用 `ledger.db` 会话名和 `name_aliases.json` 补；任一环缺了都不报错，只是候选池小一点。wuuud 2.9.0 起接口要 Bearer Token、联系人分页默认 80 条——`wuuud-auth.js` 自动读 `runtime_settings.json` 的 `mcp_token`，默认 URL 带 `limit=2000`。
 - **比拼音**：拆声母/韵母做滑动窗口；混淆类（`z/zh/j`、`c/ch/q`、`s/sh/x`、`n/l`、`f/h`、`r/l`；`an/ang`、`en/eng`、`in/ing`、`ian/iang`、`uan/uang`、`eng/ong`、`o/uo`、`ei/ie`）同类给高分，跨类退回编辑距离。所以「他一乐 → 拓亦乐」0.833、「黄虎 → 皇甫韩心」0.93、「马洪陶 → 马宏涛」1.0。
 - **定人**：`0.85 × 拼音 + 0.15 × 近期活跃`（≤1h 满分、≤6h 0.85、≤24h 0.7、≤3d 0.45、≤7d 0.25、更久 0.05）；说「文件/作业/东西」且这人 7 天内真发过文件再加 0.03。
 - **给结论**：拼音 ≥ 0.78、综合 ≥ 0.80、且领先第二名 ≥ 0.05 才 `confident`，否则 `ask` 给 1–2 个候选，都不像就 `none`。0.55 以下的候选不出现。默认只比人，用户真说群名时结果提示带 `includeGroups=true` 再试。
