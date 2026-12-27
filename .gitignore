@@ -34,3 +34,11 @@ xiaoyin-persona/tools/_ui_probe/*.png
 xiaoyin-persona/docs/订单文件来源_*.md
 # 复盘文档是真实对话摘要（顾客名、订单、金额），只在本地留底
 xiaoyin-persona/docs/小印复盘_*.md
+
+# ── 本机私有数据副本与临时缓存（不进仓库）──────────────────────────
+/_tmp_bills/
+/weflow-ro/
+/pip/
+/pip-build-tracker-*/
+/pip-ephem-wheel-cache-*/
+/pip-install-*/
