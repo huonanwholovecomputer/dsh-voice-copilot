@@ -69,6 +69,7 @@ python xiaoyin-persona/tools/learning_report.py --days 14
 | `learn_loop.py` | 一键闭环 + 基线留存（`--refresh` / `--rebuild-samples` / `--history`），写 `learn_state.json` |
 | `learn_vocab.py` | 从真实订单里学新词（`--source orders`） |
 | `learning_report.py` | 复盘摘要（读 `learning/`） |
+| `freefall_observe_mcp.py` | 小印的 Freefall 屏幕观察 + 受控点击/输入 MCP 封装：只暴露 observe/click/type，点击/输入必须 confirm=true 且基于最近一次 observe，需本机 Freefall 的 Python 环境 |
 | `wechat_send.py` / `kbd_send.py` / `human_type.py` | 发微信、模拟键盘、拟人输入 |
 | `whitelist-strategy.mjs` | 白名单口径演算 |
 | `order-samples.jsonl` | 救回来的评测样本（84 条真实出单） |
