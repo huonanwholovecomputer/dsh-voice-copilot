@@ -19,7 +19,7 @@ bundle 名 `@local/dsh-voice-copilot`，DSH profile 里以 `link:` 指向仓库�
 | `wuuud-auth.js` | 读本机微信只读接口的端口与可选 Bearer Token（兼容原 wuuud 2.9.0；当前 `weflow-cli` 网关忽略 Token） |
 | `session-policy.js` | 会话轮转的纯策略：空闲判定、交接摘要请求与清洗（`node --test` 直接验） |
 | `locale/{en,zh}.json`、`icon.svg` | 插件页文案与图标 |
-| `test/` | `node --test` 用的 10 个 `.mjs` |
+| `test/` | `node --test` 用的 11 个 `.mjs` |
 | `tools/` | 语音调试脚本（`probe_*.py`、`_snap*.py`、`who_bench.mjs`），不属于运行时 |
 
 ## 一次语音请求怎么走
@@ -41,7 +41,7 @@ bundle 名 `@local/dsh-voice-copilot`，DSH profile 里以 `link:` 指向仓库�
 | 称呼 / 唤醒名 | 显示名，同时是默认唤醒词；自动派生「称呼」「嘿称呼」「称呼称呼」 |
 | 额外唤醒词 | 逗号分隔；留空用自动派生，填了就以填的为准 |
 | 提示词 / 人设 | 注入语音会话的开发者消息，`{{name}}` 替换成称呼 |
-| 全局热键 | 如 `Ctrl+Alt+J`，改完立即重注册 |
+| 全局热键 | 默认 `Ctrl+Alt+Q`；点击录制框直接按下组合键即可自定义（Esc 取消，「恢复默认」回到 `Ctrl+Alt+Q`），保存后浮窗立即重注册 |
 | 发送方式 | `插话`（默认）/ `排队`。插话 = 这一轮还没结束就把话塞进下一步，马上能看到；排队 = 等这轮干完再处理。浮窗的语音和打字共用这一项 |
 | 监听唤醒词 / 关唤醒词时释放麦克风 | 前者只关 KWS 解码；勾后者连采音流一起放掉（任务栏麦克风图标灭），按热键才临时开麦，代价是没有 600 ms 预录 |
 | 声纹 / 声纹阈值 | 只认机主，阈值默认 `0.5`，越高越严 |

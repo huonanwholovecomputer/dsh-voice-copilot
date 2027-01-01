@@ -16,9 +16,9 @@
   level: number          // 0..1，当前麦克风电平（RMS 归一化后，已做平滑）
   wake: boolean          // 唤醒词监听是否开启
   mic: boolean           // 主进程是否允许采音；false 时渲染层必须停掉 track（任务栏麦克风图标随之熄灭）
-  hint: string           // 一行小字，例如「说「小印」就能叫出来，或按 Ctrl+Alt+J」
+  hint: string           // 一行小字，例如「说「小印」就能叫出来，或按 Ctrl+Alt+Q」
   name: string           // 当前称呼（插件页可改），用于品牌字
-  hotkey: string         // 当前热键的显示形式，例如 Ctrl+Alt+J
+  hotkey: string         // 当前热键的显示形式，例如 Ctrl+Alt+Q
   recordingMs: number    // recording 阶段已录时长；其它阶段为 0
   error: string          // phase==='error' 时的说明，否则为空串
   tool: string           // 正在跑的工具名（`mcp__x__y` 前缀已剁掉）；空串 = 没在跑工具

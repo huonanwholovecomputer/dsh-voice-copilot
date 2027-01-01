@@ -17,6 +17,7 @@ const os = require('node:os')
 const path = require('node:path')
 
 const { pinyinOf, defaultWakeTexts } = require('./pinyin')
+const { DEFAULT_HOTKEY, normalizeHotkey } = require('./hotkey')
 
 const DESKTOP_DIR = path.join(__dirname, '..')
 const REPO_DIR = path.join(DESKTOP_DIR, '..')
@@ -110,7 +111,8 @@ function loadConfig() {
     ownerInstance: text(process.env.XIAOYIN_OWNER_INSTANCE),
     ownerProduct: text(process.env.XIAOYIN_OWNER_PRODUCT),
     name,
-    hotkey: text(runtime.hotkey, text(raw.hotkey, 'ctrl+alt+j')),
+    // runtime.json（DSH 插件页）优先；它没写或写坏了，再退回 app/config.json，最后默认 Ctrl+Alt+Q。
+    hotkey: normalizeHotkey(text(runtime.hotkey, ''), normalizeHotkey(text(raw.hotkey, ''), DEFAULT_HOTKEY)),
     maxSeconds: positive(runtime.maxSeconds, positive(raw.max_seconds, 20)),
     silenceSeconds: positive(runtime.silenceSeconds, positive(raw.silence_seconds, 1.2)),
     language: text(runtime.language, text(raw.language, 'zh')),

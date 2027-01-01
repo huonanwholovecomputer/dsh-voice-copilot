@@ -86,14 +86,33 @@ def looks_like_context(text: str) -> bool:
     return any(marker in (text or "") for marker in CONTEXT_MARKERS)
 
 
+def _display_hotkey(spec: str) -> str:
+    names = {
+        "ctrl": "Ctrl", "control": "Ctrl", "alt": "Alt", "shift": "Shift",
+        "win": "Win", "meta": "Win", "super": "Win",
+    }
+    return "+".join(
+        names.get(part.strip().lower(), part.strip().upper())
+        for part in str(spec or "").split("+")
+        if part.strip()
+    )
+
+
 def load_config() -> dict:
     try:
         cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     except Exception:
         cfg = {}
+    data_dir = cfg.get("data_dir", str(Path.home() / ".dsh" / "voice-copilot"))
+    # 插件页改的热键通过 runtime.json 下发，优先于 app/config.json 里的旧值。
+    try:
+        runtime = json.loads((Path(data_dir) / "runtime.json").read_text(encoding="utf-8"))
+    except Exception:
+        runtime = {}
+    hotkey = runtime.get("hotkey") or cfg.get("hotkey") or "ctrl+alt+q"
     return {
-        "hotkey": cfg.get("hotkey", "ctrl+alt+j"),
-        "data_dir": cfg.get("data_dir", str(Path.home() / ".dsh" / "voice-copilot")),
+        "hotkey": hotkey,
+        "data_dir": data_dir,
         "model": cfg.get("model", ""),
         "tokens": cfg.get("tokens", ""),
         "language": cfg.get("language", "zh"),
@@ -115,6 +134,14 @@ def load_config() -> dict:
 
 
 MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN = 0x0001, 0x0002, 0x0004, 0x0008
+NAMED_VK = {
+    "up": 0x26, "down": 0x28, "left": 0x25, "right": 0x27,
+    "home": 0x24, "end": 0x23, "pageup": 0x21, "pagedown": 0x22,
+    "pgup": 0x21, "pgdn": 0x22, "insert": 0x2D, "ins": 0x2D,
+    "delete": 0x2E, "del": 0x2E, "backspace": 0x08, "tab": 0x09,
+    "enter": 0x0D, "return": 0x0D, "esc": 0x1B, "escape": 0x1B,
+    "space": 0x20, "plus": 0xBB,
+}
 
 
 def parse_hotkey(spec: str) -> tuple[int, int]:
@@ -130,6 +157,10 @@ def parse_hotkey(spec: str) -> tuple[int, int]:
             mods |= MOD_WIN
         elif len(part) == 1 and part.isalnum():
             vk = ord(part.upper())
+        elif part in NAMED_VK:
+            vk = NAMED_VK[part]
+        elif part.startswith("f") and part[1:].isdigit() and 1 <= int(part[1:]) <= 24:
+            vk = 0x70 + int(part[1:]) - 1
     return mods, vk
 
 
@@ -381,7 +412,7 @@ class VoiceWindow(QWidget):
         self.dot.setStyleSheet(f"color: {ACCENT}; font-size: 11px;")
         self.title = QLabel("语音浮窗")
         self.title.setStyleSheet(f"color: {MUTED}; font-size: 12px; letter-spacing: 1px;")
-        self.status = QLabel("按 Ctrl+Alt+J 开始")
+        self.status = QLabel(f"按 {_display_hotkey(self.cfg['hotkey'])} 开始")
         self.status.setStyleSheet(f"color: {MUTED}; font-size: 12px;")
         self.back_btn = QPushButton("回到会话")
         self.back_btn.setFixedHeight(22)
@@ -442,8 +473,8 @@ class VoiceWindow(QWidget):
 
     def _idle_hint(self) -> str:
         if self.wake_enabled:
-            return "说「小印」就能叫出来，或按 Ctrl+Alt+J"
-        return f"按 {self.cfg['hotkey'].upper()} 开始"
+            return f"说「小印」就能叫出来，或按 {_display_hotkey(self.cfg['hotkey'])}"
+        return f"按 {_display_hotkey(self.cfg['hotkey'])} 开始"
 
     def _log(self, line: str) -> None:
         try:
@@ -1088,7 +1119,7 @@ def main() -> int:
     tray = QSystemTrayIcon(make_icon(), app)
     tray.setToolTip("语音浮窗")
     menu = QMenu()
-    act_show = QAction(f"唤起（{cfg['hotkey']}）", menu)
+    act_show = QAction(f"唤起（{_display_hotkey(cfg['hotkey'])}）", menu)
     act_show.triggered.connect(window.summon)
     act_wake = QAction("语音唤醒（说「小印」）", menu)
     act_wake.setCheckable(True)

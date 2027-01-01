@@ -43,6 +43,7 @@ import { createLearning } from './learning.js'
 import { createCourses } from './courses.js'
 import { createNameResolver } from './name-resolver.js'
 import { createPinyinTool } from './pinyin-match.js'
+import hotkeyRules from './hotkey.cjs'
 import {
   buildHandoffRequest,
   cleanHandoff,
@@ -51,6 +52,8 @@ import {
   shouldRotateSession,
   withPendingTurn,
 } from './session-policy.js'
+
+const { DEFAULT_HOTKEY, normalizeHotkey } = hotkeyRules
 
 // 只把会话控制器当硬依赖；语音服务按需取，拿不到就退回「文字先通」，
 // 免得语音行没挂上时整个插件卡在 pending。
@@ -96,7 +99,7 @@ export const Config = z.object({
     .default(true)
     .description('自动换段时让模型把上一段的「谁、在办什么、没做完什么」写成交接要点，注入新会话')
     .volatile(),
-  hotkey: z.string().default('ctrl+alt+j').description('叫出浮窗的全局热键').volatile(),
+  hotkey: z.string().default(DEFAULT_HOTKEY).description('叫出浮窗的全局热键（默认 Ctrl+Alt+Q；在插件页点击录制，直接按下组合键）').volatile(),
   sendMode: z
     .union([z.const('steer'), z.const('queue')])
     .default('steer')
@@ -323,7 +326,8 @@ export function apply(ctx, config = {}) {
       .split(/[,，;；\n]+/)
       .map((word) => word.trim())
       .filter(Boolean),
-    hotkey: liveText('hotkey', '') || 'ctrl+alt+j',
+    // 设置页录制出来的就是规范写法；手改配置写错了也退回默认，别把坏值发给浮窗。
+    hotkey: normalizeHotkey(liveText('hotkey', '')),
     wake: liveBool('wake', true),
     // 浮窗据此决定「关掉唤醒词后要不要放开麦克风」；默认 false = 保持常驻采音
     releaseMicWhenWakeOff: liveBool('releaseMicWhenWakeOff', false),

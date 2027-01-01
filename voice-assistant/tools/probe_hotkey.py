@@ -3,11 +3,11 @@ import os
 import sys
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tray-app", "app"))
 
 from main import HotkeyThread
 
-for spec in ("ctrl+alt+j", "ctrl+alt+shift+j"):
+for spec in ("ctrl+alt+q", "ctrl+alt+shift+q"):
     thread = HotkeyThread(spec)
     thread.start()
     time.sleep(0.6)

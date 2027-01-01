@@ -34,8 +34,8 @@ const base = [
 ]
 const reply = { role: 'assistant', text: '好，等你把程序打开后告诉我一声，我就去核对那一单。' }
 const stateOf = (phase) => ({
-  phase, level: 0, wake: true, mic: false, name: '小印', hotkey: 'Ctrl+Alt+J',
-  hint: '说「小印」就能叫出来，或按 Ctrl+Alt+J', recordingMs: 0, error: '',
+  phase, level: 0, wake: true, mic: false, name: '小印', hotkey: 'Ctrl+Alt+Q',
+  hint: '说「小印」就能叫出来，或按 Ctrl+Alt+Q', recordingMs: 0, error: '',
 })
 
 app.whenReady().then(async () => {

@@ -37,15 +37,91 @@ window.__ModuleLoader__.load({
 
     const asText = (value) => (typeof value === 'string' ? value : value == null ? '' : String(value))
 
+    // ------------------------------------------------------------ 热键规则
+    // 浏览器这半边不能 require 宿主的 hotkey.cjs，规则与那边保持一致：
+    // 存储/展示 Ctrl+Alt+Q，修饰键按 Ctrl / Alt / Shift / Win 排序。
+    const DEFAULT_HOTKEY = 'Ctrl+Alt+Q'
+    const HOTKEY_MODIFIER_ORDER = ['Ctrl', 'Alt', 'Shift', 'Win']
+    const HOTKEY_MODIFIER_ALIASES = {
+      ctrl: 'Ctrl', control: 'Ctrl', cmdorctrl: 'Ctrl', commandorcontrol: 'Ctrl',
+      alt: 'Alt', option: 'Alt', shift: 'Shift',
+      win: 'Win', super: 'Win', meta: 'Win', cmd: 'Win', command: 'Win',
+    }
+    const HOTKEY_KEY_ALIASES = {
+      ' ': 'Space', space: 'Space', spacebar: 'Space',
+      up: 'Up', arrowup: 'Up', down: 'Down', arrowdown: 'Down',
+      left: 'Left', arrowleft: 'Left', right: 'Right', arrowright: 'Right',
+      enter: 'Enter', return: 'Enter', esc: 'Esc', escape: 'Esc',
+      backspace: 'Backspace', delete: 'Delete', del: 'Delete', insert: 'Insert', ins: 'Insert',
+      home: 'Home', end: 'End', pageup: 'PageUp', pgup: 'PageUp', pagedown: 'PageDown', pgdn: 'PageDown',
+      tab: 'Tab', plus: 'Plus',
+    }
+    const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
+    const isFunctionKey = (key) => /^F([1-9]|1[0-9]|2[0-4])$/.test(key)
+
+    const parseShortcut = (value) => {
+      const raw = asText(value).trim()
+      if (!raw) return { ok: false, error: '还没有设置快捷键' }
+      const tokens = raw.split('+').map((part) => part.trim())
+      if (tokens.some((part) => !part)) return { ok: false, error: '快捷键格式不对，应类似 Ctrl+Alt+Q' }
+      const modifiers = new Set()
+      let key = ''
+      let sawMain = false
+      for (const token of tokens) {
+        const lower = token.toLowerCase()
+        if (hasOwn(HOTKEY_MODIFIER_ALIASES, lower)) { modifiers.add(HOTKEY_MODIFIER_ALIASES[lower]); continue }
+        sawMain = true
+        const normalized = hasOwn(HOTKEY_KEY_ALIASES, lower)
+          ? HOTKEY_KEY_ALIASES[lower]
+          : /^[a-z]$/.test(lower)
+            ? lower.toUpperCase()
+            : /^[0-9]$/.test(lower)
+              ? lower
+              : isFunctionKey(lower.toUpperCase()) ? lower.toUpperCase() : ''
+        if (!normalized) return { ok: false, error: `不支持的按键：${token}` }
+        if (key) return { ok: false, error: '只能有一个主按键（再加修饰键，如 Ctrl+Alt+Q）' }
+        key = normalized
+      }
+      if (!sawMain || !key) return { ok: false, error: '还要再按一个主按键（如 Q）' }
+      const strong = modifiers.has('Ctrl') || modifiers.has('Alt') || modifiers.has('Win')
+      if (!strong && !isFunctionKey(key)) {
+        return { ok: false, error: '至少需要 Ctrl、Alt 或 Win 之一（Shift 不能单独做全局热键）' }
+      }
+      const ordered = HOTKEY_MODIFIER_ORDER.filter((name) => modifiers.has(name))
+      return { ok: true, hotkey: ordered.concat(key).join('+') }
+    }
+
+    // 从键盘事件里拿主按键。字母数字按物理键位算，不受 Alt / 输入法影响。
+    const eventHotkeyKey = (event) => {
+      const code = String(event.code || '')
+      let match = /^Key([A-Z])$/.exec(code)
+      if (match) return match[1]
+      match = /^(?:Digit|Numpad)([0-9])$/.exec(code)
+      if (match) return match[1]
+      match = /^F([1-9]|1[0-9]|2[0-4])$/.exec(code)
+      if (match) return `F${match[1]}`
+      const key = String(event.key || '')
+      const lower = key.toLowerCase()
+      if (code === 'Space') return 'Space'
+      if (hasOwn(HOTKEY_KEY_ALIASES, lower)) return HOTKEY_KEY_ALIASES[lower]
+      if (key === '+') return 'Plus'
+      if (/^[a-z]$/i.test(key)) return key.toUpperCase()
+      if (/^[0-9]$/.test(key)) return key
+      if (/^F([1-9]|1[0-9]|2[0-4])$/i.test(key)) return key.toUpperCase()
+      return ''
+    }
+
     // 表单 value 只包含 volatile 字段；缺省值在这里显示为空，保存时只写改动过的键，
     // 所以不会把用户没碰的字段覆盖成空。
     const readDraft = (value) => {
       const v = value && typeof value === 'object' ? value : {}
+      const rawHotkey = asText(v.hotkey).trim()
+      const checkedHotkey = rawHotkey ? parseShortcut(rawHotkey) : null
       return {
         name: asText(v.name) || '小印',
         wakeWords: asText(v.wakeWords),
         prompt: asText(v.prompt),
-        hotkey: asText(v.hotkey) || 'Ctrl+Alt+J',
+        hotkey: checkedHotkey && checkedHotkey.ok ? checkedHotkey.hotkey : (rawHotkey || DEFAULT_HOTKEY),
         sendMode: asText(v.sendMode) === 'queue' ? 'queue' : 'steer',
         agentPreset: asText(v.agentPreset) || 'standard',
         cwd: asText(v.cwd),
@@ -72,6 +148,83 @@ window.__ModuleLoader__.load({
       background: 'transparent',
       color: 'inherit',
       font: 'inherit',
+    }
+
+    /** 全局热键录制框：点一下直接按组合键，Esc 取消，Backspace 不吞。 */
+    function HotkeyRecorder(props) {
+      const value = asText(props.value) || DEFAULT_HOTKEY
+      const onChange = props.onChange
+      const [recording, setRecording] = react.useState(false)
+      const [error, setError] = react.useState('')
+      const boxRef = react.useRef(null)
+
+      const start = () => {
+        setRecording(true)
+        setError('')
+        const node = boxRef.current
+        if (node && typeof node.focus === 'function') node.focus()
+      }
+      const stop = () => {
+        setRecording(false)
+        setError('')
+      }
+
+      const handleKeyDown = (event) => {
+        if (!recording) {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); start() }
+          return
+        }
+        event.preventDefault()
+        event.stopPropagation()
+        const key = String(event.key || '')
+        if (key === 'Control' || key === 'Alt' || key === 'Shift' || key === 'Meta' || key === 'OS') {
+          setError('继续按住修饰键，再按一个主按键…')
+          return
+        }
+        if (key === 'Escape' || key === 'Esc') { stop(); return }
+        const name = eventHotkeyKey(event)
+        if (!name) { setError('暂时只支持字母、数字、F1–F24 和常用功能键'); return }
+        const mods = []
+        if (event.ctrlKey) mods.push('Ctrl')
+        if (event.altKey) mods.push('Alt')
+        if (event.shiftKey) mods.push('Shift')
+        if (event.metaKey) mods.push('Win')
+        const checked = parseShortcut(mods.concat(name).join('+'))
+        if (!checked.ok) { setError(checked.error); return }
+        onChange(checked.hotkey)
+        setRecording(false)
+        setError('')
+      }
+
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
+        h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+          h('button', {
+            type: 'button',
+            ref: boxRef,
+            onClick: () => { if (!recording) start() },
+            onKeyDown: handleKeyDown,
+            onBlur: () => { if (recording) { setRecording(false); setError('') } },
+            'aria-label': '录制全局快捷键',
+            title: '点击后直接按下新的组合键；按 Esc 取消',
+            style: {
+              ...inputStyle,
+              width: 'auto',
+              minWidth: '220px',
+              textAlign: 'left',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              ...(recording ? { borderColor: '#4d7cff', boxShadow: '0 0 0 2px rgba(77,124,255,0.22)' } : {}),
+            },
+          }, recording ? '请按下新的组合键…（Esc 取消）' : value),
+          h('button', {
+            type: 'button',
+            disabled: recording,
+            onClick: () => { onChange(DEFAULT_HOTKEY); setError(''); setRecording(false) },
+          }, '恢复默认'),
+        ),
+        h('span', { style: { opacity: 0.65, fontSize: '0.82em', lineHeight: 1.5 } },
+          error || (recording ? '按住修饰键再按一个键，例如 Ctrl+Alt+Q' : '点击上面的框，直接按下想用的组合键（如 Ctrl+Shift+F5）')),
+      )
     }
 
     // <select> 自己的样式管不到展开后的那一层：那是 Chromium 的原生弹层，选项继承了
@@ -157,10 +310,18 @@ window.__ModuleLoader__.load({
           setMessage('最长录音需要在 3–120 秒之间')
           return
         }
+        const hotkeyChecked = parseShortcut(draft.hotkey)
+        if (!hotkeyChecked.ok) {
+          setMessage(`快捷键不可用：${hotkeyChecked.error}`)
+          return
+        }
         const ops = []
-        const textKeys = ['name', 'wakeWords', 'prompt', 'hotkey', 'agentPreset', 'cwd', 'language']
+        const textKeys = ['name', 'wakeWords', 'prompt', 'agentPreset', 'cwd', 'language']
         for (const key of textKeys) {
           if (draft[key] !== initial[key]) ops.push({ op: 'set', path: [key], value: draft[key] })
+        }
+        if (hotkeyChecked.hotkey !== initial.hotkey) {
+          ops.push({ op: 'set', path: ['hotkey'], value: hotkeyChecked.hotkey })
         }
         if (draft.wake !== initial.wake) ops.push({ op: 'set', path: ['wake'], value: draft.wake })
         if (draft.sendMode !== initial.sendMode) ops.push({ op: 'set', path: ['sendMode'], value: draft.sendMode })
@@ -174,7 +335,11 @@ window.__ModuleLoader__.load({
         try {
           const accepted = await form.mutate(ops, revision)
           setMessage(accepted ? '已保存，浮窗会在下一拍同步' : '配置已被其他页面改动，请重试')
-          if (accepted) setInitial(draft)
+          if (accepted) {
+            const saved = { ...draft, hotkey: hotkeyChecked.hotkey }
+            setDraft(saved)
+            setInitial(saved)
+          }
         } catch (error) {
           setMessage(String(error && error.message ? error.message : error))
         } finally {
@@ -231,9 +396,9 @@ window.__ModuleLoader__.load({
             }, '刷新'),
           ),
         ),
-        label('全局热键', h('input', {
-          style: inputStyle, value: draft.hotkey, placeholder: 'Ctrl+Alt+J',
-          onChange: (event) => setField('hotkey', event.target.value),
+        label('全局热键', h(HotkeyRecorder, {
+          value: draft.hotkey,
+          onChange: (next) => setField('hotkey', next),
         })),
         label('发送方式', h('select', {
           value: draft.sendMode,

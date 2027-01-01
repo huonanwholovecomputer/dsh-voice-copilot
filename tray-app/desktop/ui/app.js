@@ -81,8 +81,8 @@
     level: 0,
     wake: true,
     name: '语音助手',
-    hotkey: 'Ctrl+Alt+J',
-    hint: '说「语音助手」就能叫出来，或按 Ctrl+Alt+J',
+    hotkey: 'Ctrl+Alt+Q',
+    hint: '说「语音助手」就能叫出来，或按 Ctrl+Alt+Q',
     recordingMs: 0,
     error: '',
     // 正在跑的工具名；非空时底部那行显示「正在调用工具」而不是「正在思考」
@@ -106,7 +106,7 @@
     if (brandEl) brandEl.textContent = name
     document.title = name
     if (emptyTitle) emptyTitle.textContent = `说声「${name}」，或者直接打字`
-    if (emptySub) emptySub.textContent = `按 ${String(state.hotkey || 'Ctrl+Alt+J').toUpperCase()} 也能把窗口叫出来`
+    if (emptySub) emptySub.textContent = `按 ${String(state.hotkey || 'Ctrl+Alt+Q')} 也能把窗口叫出来`
 
     const isError = state.phase === 'error'
     const micFailed = !!micError && !isError

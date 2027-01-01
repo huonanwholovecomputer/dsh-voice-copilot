@@ -78,8 +78,8 @@ app.whenReady().then(async () => {
     wake: true,
     mic: false,
     name: '小印',
-    hotkey: 'Ctrl+Alt+J',
-    hint: '说「小印」就能叫出来，或按 Ctrl+Alt+J',
+    hotkey: 'Ctrl+Alt+Q',
+    hint: '说「小印」就能叫出来，或按 Ctrl+Alt+Q',
     recordingMs: 0,
     error: '',
   }

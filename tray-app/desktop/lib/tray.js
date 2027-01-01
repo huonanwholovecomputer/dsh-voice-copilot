@@ -6,6 +6,7 @@
 
 const path = require('node:path')
 const { Tray, Menu, shell, nativeImage } = require('electron')
+const { DEFAULT_HOTKEY } = require('./hotkey')
 
 class TrayController {
   constructor({ log, logFile, config, onShow, onToggleWake, onQuit }) {
@@ -41,7 +42,7 @@ class TrayController {
   _render() {
     if (!this.tray) return
     const name = String(this.config.name || '语音助手')
-    const hotkey = String(this.config.hotkey || 'ctrl+alt+j').toUpperCase().replace(/\+/g, ' + ')
+    const hotkey = String(this.config.hotkey || DEFAULT_HOTKEY).replace(/\+/g, ' + ')
     this.tray.setToolTip(`${name} · 语音助手`)
     const menu = Menu.buildFromTemplate([
       { label: `叫出${name}（${hotkey}）`, click: () => this.onShow() },

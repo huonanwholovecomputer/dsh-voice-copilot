@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-voice-copilot",
-  "version": "0.4.0",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -28,6 +28,7 @@
     "voice-assistant/wuuud-auth.js",
     "voice-assistant/pinyin-match.js",
     "voice-assistant/session-policy.js",
+    "voice-assistant/hotkey.cjs",
     "voice-assistant/icon.svg",
     "voice-assistant/locale/*.json",
     "voice-assistant/docs/**",

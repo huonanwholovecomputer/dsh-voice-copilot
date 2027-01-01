@@ -28,6 +28,7 @@ const { Bridge } = require('./lib/bridge')
 const { FloatingWindow } = require('./lib/window')
 const { TrayController } = require('./lib/tray')
 const { VoiceLoop, SAMPLE_RATE } = require('./lib/audio')
+const { DEFAULT_HOTKEY, normalizeHotkey, toAccelerator } = require('./lib/hotkey')
 
 const DESKTOP_DIR = __dirname
 const PRELOAD = path.join(DESKTOP_DIR, 'preload.js')
@@ -103,7 +104,7 @@ let state = {
   // 用户在设置里打开「唤醒词关闭时释放麦克风」后，这里就跟着 wake 走。
   mic: config.wake || !config.releaseMicWhenWakeOff,
   name: config.name,
-  hotkey: String(config.hotkey || 'ctrl+alt+j').toUpperCase(),
+  hotkey: config.hotkey || DEFAULT_HOTKEY,
   hint: '',
   recordingMs: 0,
   error: '',
@@ -211,7 +212,7 @@ function applyDemoPhase() {
 
 function hintText() {
   const name = String(config.name || '语音助手')
-  const hotkey = String(config.hotkey || 'ctrl+alt+j').toUpperCase().replace(/\+/g, '+')
+  const hotkey = String(config.hotkey || DEFAULT_HOTKEY)
   if (!state.wake) {
     return config.releaseMicWhenWakeOff
       ? `按 ${hotkey} 叫出来（唤醒词已关，麦克风按需开）`
@@ -287,7 +288,7 @@ function applyRuntimeConfig() {
 
   Object.assign(config, next)
   state.name = config.name
-  state.hotkey = String(config.hotkey || 'ctrl+alt+j').toUpperCase()
+  state.hotkey = String(config.hotkey || DEFAULT_HOTKEY)
 
   if (nameChanged) {
     if (windowRef) windowRef.setName(config.name)
@@ -302,6 +303,8 @@ function applyRuntimeConfig() {
   if (languageChanged && loop) loop.reloadRecognizer()
 
   if (hotkeyChanged) registerShortcut()
+  // 热键改成功、或新热键被占用后退回旧热键，托盘菜单里的提示都要跟着更新。
+  if (tray && hotkeyChanged) tray.refresh()
 
   if (wakeChanged) {
     const enabled = loop ? loop.setWake(config.wake) : config.wake
@@ -654,7 +657,7 @@ async function onReady() {
     onReady: () => {
       pushState({
         name: config.name,
-        hotkey: String(config.hotkey || 'ctrl+alt+j').toUpperCase(),
+        hotkey: config.hotkey || DEFAULT_HOTKEY,
         wake: state.wake,
         hint: hintText(),
       })
@@ -860,33 +863,41 @@ async function onReady() {
 }
 
 function registerShortcut() {
-  const raw = String(config.hotkey || 'ctrl+alt+j')
-  const accelerator = raw
-    .split('+')
-    .map((part) => {
-      const key = part.trim().toLowerCase()
-      if (key === 'ctrl' || key === 'control') return 'Control'
-      if (key === 'alt') return 'Alt'
-      if (key === 'shift') return 'Shift'
-      if (key === 'win' || key === 'meta' || key === 'super') return 'Super'
-      return key.toUpperCase()
+  const raw = normalizeHotkey(config.hotkey)
+  const accelerator = toAccelerator(raw)
+  if (!accelerator) {
+    log(`全局热键 ${String(config.hotkey || '')} 格式不对，保留原热键`)
+    config.hotkey = activeHotkeyRaw || DEFAULT_HOTKEY
+    state.hotkey = config.hotkey
+    return
+  }
+
+  // 同一把热键不用重复注册。
+  if (activeAccelerator && accelerator === activeAccelerator) {
+    activeHotkeyRaw = raw
+    config.hotkey = raw
+    state.hotkey = raw
+    return
+  }
+
+  let ok = false
+  try {
+    ok = globalShortcut.register(accelerator, () => {
+      if (state.phase === 'recording' && windowRef.isVisible()) {
+        loop.cancel()
+        return
+      }
+      showWindow()
+      if (!loop || state.phase === 'recording') return
+      // 唤醒词关掉且用户选择了释放麦克风：热键这一下才临时开麦。
+      // 代价是没有预录（环形缓存是空的），开口太急的话头一两个字可能缺一点。
+      if (!state.mic) requestMic('热键')
+      if (!loop.beginCapture('hotkey')) applyMicPolicy('热键没能开录')
     })
-    .join('+')
+  } catch (error) {
+    log(`全局热键 ${accelerator} 注册异常：${error && error.message ? error.message : error}`)
+  }
 
-  if (activeAccelerator && accelerator === activeAccelerator) return
-
-  const ok = globalShortcut.register(accelerator, () => {
-    if (state.phase === 'recording' && windowRef.isVisible()) {
-      loop.cancel()
-      return
-    }
-    showWindow()
-    if (!loop || state.phase === 'recording') return
-    // 唤醒词关掉且用户选择了释放麦克风：热键这一下才临时开麦。
-    // 代价是没有预录（环形缓存是空的），开口太急的话头一两个字可能缺一点。
-    if (!state.mic) requestMic('热键')
-    if (!loop.beginCapture('hotkey')) applyMicPolicy('热键没能开录')
-  })
   if (ok) {
     // 先试新的、再放旧的：新热键被别的程序占了也不会把手上能用的那个弄丢。
     if (activeAccelerator && activeAccelerator !== accelerator) {
@@ -894,18 +905,20 @@ function registerShortcut() {
     }
     activeAccelerator = accelerator
     activeHotkeyRaw = raw
-    log(`全局热键 ${accelerator} 注册成功`)
+    config.hotkey = raw
+    state.hotkey = raw
+    log(`全局热键 ${accelerator}（${raw}）注册成功`)
     return
   }
 
   log(`全局热键 ${accelerator} 注册失败（可能被别的程序占用）`)
-  if (activeAccelerator && windowRef) {
+  if (activeAccelerator) {
     // 退回上一把还能用的热键，别让用户改错一次就彻底没有热键。
     config.hotkey = activeHotkeyRaw
-    state.hotkey = activeHotkeyRaw.toUpperCase()
-    windowRef.send('xiaoyin:toast', { text: `热键 ${accelerator} 被占用，仍使用 ${state.hotkey}`, kind: 'warn' })
+    state.hotkey = activeHotkeyRaw
+    if (windowRef) windowRef.send('xiaoyin:toast', { text: `热键 ${raw} 不可用，仍使用 ${state.hotkey}`, kind: 'warn' })
   } else if (windowRef) {
-    windowRef.send('xiaoyin:toast', { text: `热键 ${accelerator} 被占用`, kind: 'warn' })
+    windowRef.send('xiaoyin:toast', { text: `热键 ${raw} 注册失败（可能被别的程序占用）`, kind: 'warn' })
   }
 }
 
